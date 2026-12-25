@@ -4,7 +4,7 @@ import { searchBooks, findByIsbn } from './lookup.js';
 import { spineColor, inkOn, coverFromBlob, coverFromUrl } from './covers.js';
 import { startCamera, readPhoto } from './scanner.js';
 
-const APP_VERSION = '1.3';
+const APP_VERSION = '1.4';
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $('#view'), sheet = $('#sheet');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -227,11 +227,13 @@ const addAsHtml = () => `<label class="field-group"><span class="field-label">Ad
 let draftCover = null;
 
 // --- adding
-let found = [];
-let lookupNo = 0;
+// Scanning and searching run side by side, so each keeps its own turn number,
+// and every book on offer has its own key.
+const offers = new Map();
+let offerKey = 0, scanNo = 0, searchNo = 0;
 function openAdd(query = '') {
   current = null;
-  found = [];
+  offers.clear();
   openSheet('Add a book', `<div class="stack"><div class="cam" id="cam"><video playsinline muted aria-label="Camera"></video><div class="msg" id="cam-msg">Starting the camera…</div></div>
       <div id="scan" role="status"><p class="muted">Point the camera at the barcode on the back cover.</p></div>
       <label class="btn">${icon('camera')}Take a photo of the barcode<input class="sr-only" type="file" accept="image/*" capture="environment" data-file="barcode"></label></div>
@@ -261,43 +263,46 @@ async function onScan(code) {
   const box = $('#scan');
   if (!box) return;
   if (!isbn) { box.innerHTML = '<p>That barcode isn’t a book number. Look for one starting with 978 or 979.</p>'; return; }
-  const mine = ++lookupNo;
+  const mine = ++scanNo;
   const have = books.find((b) => b.isbn === isbn);
-  if (have) { found = []; box.innerHTML = resultRow(have, -1, have); return; }
+  if (have) { box.innerHTML = resultRow(have, have); return; }
   box.innerHTML = `<p class="row">${icon('arrows-clockwise', 'md', 'spin')}Looking up ${isbn}…</p>`;
   try {
     const hit = await findByIsbn(isbn);
-    if (mine !== lookupNo || !$('#scan')) return;
-    if (hit) { found = [hit]; $('#scan').innerHTML = resultRow(hit, 0, findDuplicate(books, hit)); return; }
+    if (mine !== scanNo || !$('#scan')) return;
+    if (hit) { $('#scan').innerHTML = resultRow(hit, findDuplicate(books, hit)); return; }
     $('#scan').innerHTML = missHtml('This book isn’t in the online catalogue.', isbn);
   } catch {
-    if (mine === lookupNo && $('#scan')) $('#scan').innerHTML = missHtml('The catalogue can’t be reached. Check your signal and scan again.', isbn);
+    if (mine === scanNo && $('#scan')) $('#scan').innerHTML = missHtml('The catalogue can’t be reached. Check your signal and scan again.', isbn);
   }
 }
 const missHtml = (msg, isbn = '') => `<div class="stack"><p>${msg}</p><button class="btn" data-act="manual" data-isbn="${isbn}">Add it by hand</button></div>`;
 
-const resultRow = (r, i, dup) => `<div class="now">${r.coverUrl ? `<img class="cover w-row" src="${esc(r.coverUrl)}" alt="">` : cover({ cover: '', color: '', ...r }, 'w-row')}
+function resultRow(r, dup) {
+  const key = ++offerKey;
+  if (!dup) offers.set(key, r);
+  return `<div class="now">${r.coverUrl ? `<img class="cover w-row" src="${esc(r.coverUrl)}" alt="">` : cover({ cover: '', color: '', ...r }, 'w-row')}
   <span class="grow"><strong>${esc(r.title)}</strong><br><span class="small muted">${esc([r.author, r.year].filter(Boolean).join(', '))}</span></span>
-  ${dup ? `<button class="btn" data-act="open" data-id="${dup.id}">${icon('check')}${dup.owned ? 'You have it' : 'On wishlist'}</button>` : `<button class="btn btn-primary" data-act="add-found" data-i="${i}" aria-label="Add ${esc(r.title)}">Add</button>`}</div>`;
+  ${dup ? `<button class="btn" data-act="open" data-id="${dup.id}">${icon('check')}${dup.owned ? 'You have it' : 'On wishlist'}</button>` : `<button class="btn btn-primary" data-act="add-found" data-i="${key}" aria-label="Add ${esc(r.title)}">Add</button>`}</div>`;
+}
 
 async function runSearch(q) {
   const box = $('#results');
   if (!q.trim()) return;
   if (toIsbn13(q)) { onScan(q); box.innerHTML = ''; $('#scan').scrollIntoView({ block: 'center' }); return; }
-  const mine = ++lookupNo;
+  const mine = ++searchNo;
   box.innerHTML = `<p class="row">${icon('arrows-clockwise', 'md', 'spin')}Searching…</p>`;
   try {
     const hits = await searchBooks(q);
-    if (mine !== lookupNo || !$('#results')) return;
-    found = hits;
-    box.innerHTML = hits.length ? `<ul class="results">${hits.map((h, i) => `<li>${resultRow(h, i, findDuplicate(books, h)).replace('class="now"', 'class="now grow"')}</li>`).join('')}</ul>` : missHtml('No books matched. Try fewer words, or just the title.');
+    if (mine !== searchNo || !$('#results')) return;
+    box.innerHTML = hits.length ? `<ul class="results">${hits.map((h) => `<li>${resultRow(h, findDuplicate(books, h)).replace('class="now"', 'class="now grow"')}</li>`).join('')}</ul>` : missHtml('No books matched. Try fewer words, or just the title.');
   } catch {
-    if (mine === lookupNo && $('#results')) box.innerHTML = missHtml('The catalogue can’t be reached. Check your signal and search again.');
+    if (mine === searchNo && $('#results')) box.innerHTML = missHtml('The catalogue can’t be reached. Check your signal and search again.');
   }
 }
 
 async function addFound(i, btn) {
-  const hit = found[i];
+  const hit = offers.get(i);
   if (!hit) return;
   btn.disabled = true;
   const book = newBook(hit, settings.addAs);
