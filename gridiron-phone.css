@@ -26,6 +26,6 @@
 :root{
   --h-tabbar:56px;--w-page:640px;
   --h-spine:148px;--w-spine:36px;--h-shelf-edge:6px;
-  --w-cover-min:96px;--w-cover-row:52px;--w-cover-lg:104px;
+  --w-cover-min:96px;--w-cover-row:52px;--w-cover-lg:104px;--w-cover-pick:180px;
   --spine-ink-dark:#0e1116;--spine-ink-light:#ffffff;
 }

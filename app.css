@@ -21,6 +21,14 @@ button{touch-action:manipulation;font-family:inherit}
 .tabbtn[aria-current=page]{border-top-color:var(--color-accent);color:var(--color-text);font-weight:var(--fw-semibold)}
 .tabbtn[aria-current=page] .icon{color:var(--color-accent)}
 
+/* Two things to do with the shelf, side by side; they share the row. */
+.choices{display:flex;flex-wrap:wrap;gap:var(--space-2)}
+.choices .btn{flex:1 0 auto}
+/* A plain icon that opens the phone's own picker. */
+.pick{position:relative}
+.pick select{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:var(--fs-body);cursor:pointer}
+.pick:focus-within{outline:var(--focus-width) solid var(--color-focus);outline-offset:var(--focus-offset)}
+
 /* Filters scroll sideways rather than wrapping into a wall of buttons. */
 .filters{display:flex;gap:var(--space-2);overflow-x:auto;margin-inline:calc(var(--space-4) * -1);padding:var(--space-1) var(--space-4);scrollbar-width:none}
 .filters::-webkit-scrollbar{display:none}
@@ -41,7 +49,7 @@ button{touch-action:manipulation;font-family:inherit}
 .coverbtn .badge{margin-top:var(--space-1)}
 .cover{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:var(--radius-sm);box-shadow:var(--shadow-1);background:var(--spine,var(--color-bg-sunken))}
 .cover.blank{display:flex;align-items:center;padding:var(--space-2);overflow:hidden;color:var(--ink);font-size:var(--fs-xs);font-weight:var(--fw-semibold);line-height:var(--lh-heading);overflow-wrap:anywhere}
-.w-row{width:var(--w-cover-row);flex:none}.w-lg{width:var(--w-cover-lg);flex:none}
+.w-row{width:var(--w-cover-row);flex:none}.w-row.blank:not(.none){align-items:flex-start;padding:var(--space-1)}.w-lg{width:var(--w-cover-lg);flex:none}
 
 .now{display:flex;gap:var(--space-3);align-items:center}
 .now .open{display:flex;gap:var(--space-3);align-items:center;flex:1;min-width:0;padding:0;border:0;background:none;color:inherit;text-align:left;font-size:inherit}
@@ -62,8 +70,8 @@ dialog{width:100%;max-width:var(--w-page);height:100dvh;max-height:none;margin:0
 dialog[open]{display:flex;flex-direction:column}
 .bar{display:flex;align-items:center;gap:var(--space-2);padding:calc(env(safe-area-inset-top) + var(--space-2)) var(--space-3) var(--space-2);border-bottom:1px solid var(--color-border-subtle)}
 .bar h2{flex:1;font-size:var(--fs-lg)}
-.body{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:var(--space-4) var(--space-4) calc(env(safe-area-inset-bottom) + var(--space-6))}
-.body>*+*{margin-top:var(--space-5)}
+.body{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:0 var(--space-4) calc(env(safe-area-inset-bottom) + var(--space-6))}
+.body>*{margin-top:var(--space-5)}.body>:first-child{margin-top:var(--space-4)}
 .stack>*{min-width:0}
 .hero{display:flex;gap:var(--space-4);align-items:flex-start}
 .hero h2{overflow-wrap:anywhere}
@@ -73,12 +81,38 @@ dialog[open]{display:flex;flex-direction:column}
 .stars .btn{width:var(--control-h);padding:0}.stars .on{color:var(--color-accent)}
 .switch-row{width:100%;justify-content:space-between;cursor:pointer}
 input[type=date].input{appearance:none;min-width:0}
-.results{margin:0;padding:0;list-style:none}
+.results{margin:0;padding:0;list-style:none}.body>.results{margin-top:var(--space-5)}
 .results li{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-3) 0;border-bottom:1px solid var(--color-border-subtle)}
-.cam{position:relative;overflow:hidden;background:var(--color-bg-sunken);border:1px solid var(--color-border-subtle);aspect-ratio:4/3}
+.results li:first-child{padding-top:0}
+.results .open{display:flex;align-items:center;gap:var(--space-3);width:100%;min-width:0;padding:0;border:0;background:none;color:inherit;text-align:left;font-size:inherit;cursor:pointer}
+.results .open>.icon{flex:none;color:var(--color-text-muted)}
+.results .title{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;line-height:var(--lh-heading);overflow-wrap:anywhere}
+.results .progress{margin-top:var(--space-2)}
+.cover.none{justify-content:center;border:1px dashed var(--color-border-control);background:none;box-shadow:none;color:var(--color-text-muted)}
+.place{flex:none;width:var(--space-5);text-align:center;font-variant-numeric:tabular-nums;color:var(--color-text-muted)}
+.says{display:flex;align-items:center;gap:var(--space-1);margin-top:var(--space-1);color:var(--color-text-muted);font-size:var(--fs-sm);line-height:var(--lh-heading)}
+.says .icon{flex:none}
+.says.good,.says.added,.says.arrived{color:var(--color-success)}
+.says.wish{color:var(--color-accent)}
+.says.unknown,.says.offline{color:var(--color-warning)}
+.body [hidden]{display:none}
+.fill{display:flex}.fill .btn{flex:1}
+.lead{justify-content:flex-start;text-align:left}
+.lead .icon:last-child{color:var(--color-text-muted)}
+.wide-left{grid-template-columns:3fr 2fr}
+.centre{text-align:center}
+.pickone{display:flex;flex-direction:column;align-items:center;gap:var(--space-4);padding-top:var(--space-4);text-align:center}
+.pickone .open{width:var(--w-cover-pick);padding:0;border:0;background:none;color:inherit;text-align:left;cursor:pointer}
+.pickone .cover.blank{padding:var(--space-4);font-size:var(--fs-lg)}
+.pickone p{margin-top:var(--space-1)}
+.cam{position:relative;overflow:hidden;background:var(--color-bg-sunken);border:1px solid var(--color-border-subtle);aspect-ratio:8/5}
+/* With a stack, the camera stays put while the list of books grows under it. */
+.cam.stay{position:sticky;top:0;z-index:1}
 .cam video{display:block;width:100%;height:100%;object-fit:cover}
-.cam::after{content:'';position:absolute;inset:28% 12%;border:var(--focus-width) solid var(--color-accent);pointer-events:none}
+.cam::after{content:'';position:absolute;inset:20% 12%;border:var(--focus-width) solid var(--color-accent);pointer-events:none}
 .cam.off::after{display:none}
 .cam .msg{position:absolute;inset:0;display:grid;place-content:center;padding:var(--space-4);text-align:center;color:var(--color-text-muted)}
+.said{position:absolute;inset:auto 0 0;display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3);background:var(--color-bg-raised);border-top:1px solid var(--color-border-subtle)}
+.said .icon{flex:none;color:var(--color-info)}.said.good .icon{color:var(--color-success)}
 #toasts{position:fixed;inset:auto var(--space-4) calc(env(safe-area-inset-bottom) + var(--h-tabbar) + var(--space-3));width:auto;margin:0 auto;padding:0;border:0;background:none;max-width:var(--w-toast);overflow:visible}
 #toasts .toast{align-items:center}

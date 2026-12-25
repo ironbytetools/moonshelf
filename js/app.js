@@ -1,10 +1,10 @@
 import * as db from './db.js';
-import { STATUSES, ADD_AS, FILTERS, SORTS, today, toIsbn13, newBook, changeStatus, findDuplicate, select, yearSummary, makeBackup, mergeBackup } from './books.js';
-import { searchBooks, findByIsbn } from './lookup.js';
+import { STATUSES, ADD_AS, FILTERS, SORTS, today, toIsbn13, newBook, changeStatus, findDuplicate, select, yearSummary, makeBackup, mergeBackup, nextReads, cleanSeries, seriesId, seriesGroups, seriesRows, span } from './books.js';
+import { searchBooks, findByIsbn, findSeries, seriesBooks } from './lookup.js';
 import { spineColor, inkOn, coverFromBlob, coverFromUrl } from './covers.js';
 import { startCamera, readPhoto } from './scanner.js';
 
-const APP_VERSION = '1.4';
+const APP_VERSION = '1.5';
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $('#view'), sheet = $('#sheet');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -12,7 +12,7 @@ const icon = (n, size = 'md', cls = '') => `<svg class="icon icon-${size} ${cls}
 const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 const STATUS_ICON = { want: 'bookmark-simple', reading: 'book-open', finished: 'check-circle', stopped: 'pause' };
-const DEFAULTS = { name: '', theme: 'auto', view: 'spines', sort: 'added', goal: 0, addAs: 'want', lastBackup: '', started: false };
+const DEFAULTS = { name: '', theme: 'auto', view: 'spines', sort: 'added', goal: 0, addAs: 'want', lastBackup: '', started: false, waiting: [] };
 
 let books = [];
 let settings = { ...DEFAULTS };
@@ -27,9 +27,16 @@ async function saveSettings(patch) {
 }
 async function saveBook(book) {
   book.updated = Date.now();
-  const i = books.findIndex((b) => b.id === book.id);
-  if (i < 0) books.push(book); else books[i] = book;
-  await guard(db.putBook(book));
+  const old = books.find((b) => b.id === book.id);
+  if (old) books[books.indexOf(old)] = book; else books.push(book);
+  try { await guard(db.putBook(book)); } catch (e) {
+    if (!old) books = books.filter((b) => b !== book);
+    throw e;
+  }
+}
+async function dropBook(id) {
+  await guard(db.deleteBook(id));
+  books = books.filter((b) => b.id !== id);
 }
 async function guard(promise) {
   try { return await promise; } catch (e) {
@@ -91,7 +98,7 @@ function render() {
   document.querySelectorAll('.tabbtn').forEach((b) => (b.dataset.tab === ui.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   if (!settings.started) view.innerHTML = onIPhone && !installed && !ui.browseAnyway ? installHtml() : welcomeHtml();
   else if (ui.tab === 'year') view.innerHTML = yearHtml();
-  else { view.innerHTML = libraryHtml(); renderShelf(); }
+  else { view.innerHTML = libraryHtml(); renderExtras(); renderShelf(); }
 }
 
 // Safari and the Home Screen app keep separate storage, so books must only be added after installing.
@@ -117,21 +124,30 @@ const welcomeHtml = () => `<form class="welcome" data-form="welcome">
 
 function libraryHtml() {
   const reading = books.filter((b) => b.status === 'reading').sort((a, b) => b.updated - a.updated);
+  const unfinished = stack.filter((s) => s.state === 'unknown' || s.state === 'offline').length;
   const stale = books.length >= 10 && (!settings.lastBackup || Date.now() - Date.parse(settings.lastBackup) > 30 * 864e5);
   return `<header class="row"><h1 class="grow">${esc(libraryName())}</h1>
       <button class="btn btn-icon btn-ghost" data-act="settings" aria-label="Settings">${icon('gear', 'lg')}</button></header>
-    ${stale ? `<div class="banner info">${icon('info')}<div class="b-body"><div class="b-title">Keep a copy of your library</div><div class="b-msg">It lives only on this phone. ${settings.lastBackup ? 'Your last backup is over a month old.' : 'There is no backup yet.'}</div></div><button class="btn" data-act="backup">Back up</button></div>` : ''}
+    ${unfinished ? `<div class="banner info">${icon('barcode')}<div class="b-body"><div class="b-title">${plural(unfinished, 'scanned book')} to finish</div><div class="b-msg">${unfinished === 1 ? 'It was' : 'They were'} scanned but not found yet.</div></div><button class="btn" data-act="finish-stack">Finish</button></div>`
+    : stale ? `<div class="banner info">${icon('info')}<div class="b-body"><div class="b-title">Keep a copy of your library</div><div class="b-msg">It lives only on this phone. ${settings.lastBackup ? 'Your last backup is over a month old.' : 'There is no backup yet.'}</div></div><button class="btn" data-act="backup">Back up</button></div>` : ''}
     ${reading.length ? `<section class="panel" aria-label="Reading now">${reading.slice(0, 3).map((b) => `<div class="now"><button class="open" data-act="open" data-id="${b.id}">${cover(b, 'w-row')}<span class="grow"><strong class="clip">${esc(b.title)}</strong>
-        <span class="small muted clip">${b.pages ? `Page ${b.page} of ${b.pages}` : b.page ? `Page ${b.page}` : esc(b.author)}</span>${b.pages ? bar(progress(b), `Progress in ${b.title}`) : ''}</span></button>
+        <span class="small muted clip">${b.pages && !b.page ? `Just started, ${plural(b.pages, 'page')}` : b.pages ? `Page ${b.page} of ${b.pages}` : b.page ? `Page ${b.page}` : esc(b.author)}</span>${b.pages ? bar(progress(b), `Progress in ${b.title}`) : ''}</span></button>
         <button class="btn" data-act="open" data-id="${b.id}" data-focus="page" aria-label="Update page for ${esc(b.title)}">Update</button></div>`).join('')}</section>` : ''}
-    ${books.length ? `<div class="adorn">${icon('magnifying-glass', 'sm', 'l')}<input class="input has-l" type="search" id="search" value="${esc(ui.query)}" placeholder="Search your books" aria-label="Search your books" enterkeyhint="search"></div>
+    ${books.length ? `<div class="choices" id="extras"></div>
+    <div class="row"><div class="adorn grow">${icon('magnifying-glass', 'sm', 'l')}<input class="input has-l" type="search" id="search" value="${esc(ui.query)}" placeholder="Search books" aria-label="Search your books" enterkeyhint="search"></div>
+      <span class="btn btn-icon pick">${icon('arrows-down-up')}<select data-set="sort" aria-label="Sort by">${Object.entries(SORTS).map(([k, s]) => `<option value="${k}" ${settings.sort === k ? 'selected' : ''}>${s.label}</option>`).join('')}</select></span>
+      ${settings.view === 'spines' ? `<button class="btn btn-icon" data-act="view" data-k="covers" aria-label="Show covers">${icon('squares-four')}</button>` : `<button class="btn btn-icon" data-act="view" data-k="spines" aria-label="Show spines">${icon('books')}</button>`}</div>
     <div class="filters" role="group" aria-label="Show">${Object.entries(FILTERS).map(([k, f]) => {
       const n = books.filter(f.test).length;
       return n || k === 'all' ? `<button class="btn" data-act="filter" data-k="${k}" aria-pressed="${ui.filter === k}">${f.label} <span class="count">${n}</span></button>` : '';
-    }).join('')}</div>
-    <div class="row"><label class="grow"><span class="sr-only">Sort by</span><span class="adorn"><select class="select" data-set="sort">${Object.entries(SORTS).map(([k, s]) => `<option value="${k}" ${settings.sort === k ? 'selected' : ''}>${s.label}</option>`).join('')}</select>${icon('caret-down', 'sm', 'r')}</span></label>
-      <div class="btn-group" role="group" aria-label="View"><button class="btn btn-icon" data-act="view" data-k="spines" aria-pressed="${settings.view === 'spines'}" aria-label="Spines">${icon('books')}</button><button class="btn btn-icon" data-act="view" data-k="covers" aria-pressed="${settings.view === 'covers'}" aria-label="Covers">${icon('squares-four')}</button></div></div>` : ''}
+    }).join('')}</div>` : ''}
     <section id="shelf" aria-label="Books"></section>`;
+}
+
+// Series arrive in the background, so this row is drawn on its own and never disturbs the search box.
+function renderExtras() {
+  const box = $('#extras'), n = seriesGroups(books).length;
+  if (box) box.innerHTML = `<button class="btn" data-act="next">${icon('shuffle')}Pick my next read</button>${n ? `<button class="btn" data-act="series-list">${icon('stack')}Series <span class="count">${n}</span></button>` : ''}`;
 }
 
 function renderShelf() {
@@ -168,7 +184,23 @@ function openSheet(title, body, { back, done = 'Done' } = {}) {
   sheet.innerHTML = `<div class="bar">${back ? `<button class="btn btn-icon btn-ghost" data-act="${back}" aria-label="Back">${icon('arrow-left', 'lg')}</button>` : ''}<h2>${esc(title)}</h2><button class="btn" data-act="close">${done}</button></div><div class="body">${body}</div>`;
   window.DSPanel.open(sheet, { initial: '.bar h2' });
 }
-sheet.addEventListener('close', () => { onSheetClose?.(); onSheetClose = null; sheet.innerHTML = ''; render(); });
+// Sheets that lead to one another keep a trail, so Back returns to where she came from.
+let trail = [];
+const steps = {
+  book: ({ id, focus }) => showBook(id, focus),
+  add: () => showAdd(),
+  next: () => showNext(),
+  series: ({ id }) => showSeries(id),
+  'series-list': () => showSeriesList(),
+};
+function visit(step) {
+  const seen = trail.findIndex((t) => t.to === step.to && t.id === step.id);
+  if (seen < 0) trail.push(step); else trail.length = seen + 1;
+  steps[step.to](step);
+}
+const isOpen = (to, id) => sheet.open && trail.at(-1)?.to === to && trail.at(-1).id === id;
+const backTo = () => (trail.length > 1 ? 'back' : undefined);
+sheet.addEventListener('close', () => { onSheetClose?.(); onSheetClose = null; current = null; trail = []; sheet.innerHTML = ''; render(); });
 
 // --- one book
 let current = null;
@@ -181,10 +213,11 @@ function flush() {
 }
 const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 400); };
 
-function openBook(id, focus) {
+const openBook = (id, focus) => visit({ to: 'book', id, focus });
+function showBook(id, focus) {
   flush();
   current = structuredClone(books.find((b) => b.id === id));
-  openSheet('Book', bookHtml(current));
+  openSheet('Book', bookHtml(current), { back: backTo() });
   onSheetClose = flush;
   if (focus) $(`[data-f="${focus}"]`, sheet)?.focus();
 }
@@ -195,10 +228,14 @@ function refreshBook() {
 }
 const field = (label, f, attrs, value = current[f]) => `<label class="field-group"><span class="field-label">${label}</span><input class="input" data-f="${f}" value="${esc(value || '')}" ${attrs}></label>`;
 
+const placeIn = (s) => (!span(s.position) ? '' : span(s.position)[0] === span(s.position)[1] ? `, book ${s.position}` : `, books ${s.position}`);
+const seriesLine = (b) => (b.series ? `<button class="btn wide lead" data-act="series" data-id="${esc(seriesId(b.series.name))}">${icon('stack')}<span class="grow clip">${esc(b.series.name + placeIn(b.series))}</span>${icon('caret-right', 'sm')}</button>` : '');
+
 function bookHtml(b) {
   const num = 'type="number" inputmode="numeric" min="0" max="20000"';
   return `<div class="hero">${cover(b, 'w-lg')}<div class="grow stack"><h2>${esc(b.title)}</h2><p>${esc(b.author) || '<span class="muted">Author not set</span>'}</p>
       <p class="small muted">${[b.year, b.pages && plural(b.pages, 'page')].filter(Boolean).join(', ')}</p></div></div>
+    <div id="series-line" ${b.series ? '' : 'hidden'}>${seriesLine(b)}</div>
     <div class="four" role="group" aria-label="Status">${Object.entries(STATUSES).map(([k, label]) => `<button class="btn" data-act="status" data-k="${k}" aria-pressed="${b.status === k}">${icon(STATUS_ICON[k])}${label}</button>`).join('')}</div>
     ${b.status === 'reading' ? `<div class="stack"><div class="two">${field('I’m on page', 'page', num)}${field('Pages in the book', 'pages', num)}</div>${b.pages ? `<div id="prog">${bar(progress(b), 'Progress')}</div>` : ''}</div>` : ''}
     <div class="field-group"><span class="field-label" id="rate">My rating</span><div class="stars" role="group" aria-labelledby="rate">${[1, 2, 3, 4, 5].map((n) => `<button class="btn btn-ghost ${n <= b.rating ? 'on' : ''}" data-act="rate" data-n="${n}" aria-pressed="${n === b.rating}" aria-label="${plural(n, 'star')}">${icon(n <= b.rating ? 'star-fill' : 'star', 'lg')}</button>`).join('')}</div></div>
@@ -218,12 +255,14 @@ function editHtml(b, isNew) {
     <label class="field-group"><span class="field-label">Author</span><input class="input" name="author" maxlength="300" value="${v('author')}" autocapitalize="words"></label>
     <div class="two"><label class="field-group"><span class="field-label">Pages</span><input class="input" name="pages" type="number" inputmode="numeric" min="0" max="20000" value="${v('pages')}"></label>
       <label class="field-group"><span class="field-label">Year</span><input class="input" name="year" type="number" inputmode="numeric" min="0" max="2100" value="${v('year')}"></label></div>
+    <div class="two wide-left"><label class="field-group"><span class="field-label">Series</span><input class="input" name="series" maxlength="200" value="${esc(b.series?.name || '')}" placeholder="None" autocapitalize="words"></label>
+      <label class="field-group"><span class="field-label">Book number</span><input class="input" name="position" inputmode="decimal" maxlength="9" value="${esc(b.series?.position || '')}"></label></div>
     <label class="field-group"><span class="field-label">ISBN</span><input class="input input-mono" name="isbn" inputmode="numeric" maxlength="20" value="${v('isbn')}"><span class="field-help">The number under the barcode. Leave it empty if there isn’t one.</span></label>
-    ${isNew ? addAsHtml() : ''}
+    ${isNew ? `<label class="field-group"><span class="field-label">Add as</span>${addAsHtml()}</label>` : ''}
     <p class="field-error" id="form-error" role="alert" hidden></p>
     <button class="btn btn-primary wide">${isNew ? 'Add book' : 'Save details'}</button></form>`;
 }
-const addAsHtml = () => `<label class="field-group"><span class="field-label">Add books as</span><span class="adorn"><select class="select" data-set="addAs">${Object.entries(ADD_AS).map(([k, a]) => `<option value="${k}" ${settings.addAs === k ? 'selected' : ''}>${a.label}</option>`).join('')}</select>${icon('caret-down', 'sm', 'r')}</span></label>`;
+const addAsHtml = () => `<span class="adorn"><select class="select" data-set="addAs">${Object.entries(ADD_AS).map(([k, a]) => `<option value="${k}" ${settings.addAs === k ? 'selected' : ''}>${a.label}</option>`).join('')}</select>${icon('caret-down', 'sm', 'r')}</span>`;
 let draftCover = null;
 
 // --- adding
@@ -231,17 +270,30 @@ let draftCover = null;
 // and every book on offer has its own key.
 const offers = new Map();
 let offerKey = 0, scanNo = 0, searchNo = 0;
-function openAdd(query = '') {
+let stacking = false, lastQuery = '', manualFor = null;
+function openAdd({ query = '', stacked = false } = {}) {
+  stacking = stacked;
+  lastQuery = query;
+  // A new stack starts empty, apart from scanned books that still need details.
+  trail = [];
+  stack = stack.filter((s) => UNFINISHED.has(s.state));
+  visit({ to: 'add' });
+}
+function showAdd() {
+  flush();
   current = null;
   offers.clear();
-  openSheet('Add a book', `<div class="stack"><div class="cam" id="cam"><video playsinline muted aria-label="Camera"></video><div class="msg" id="cam-msg">Starting the camera…</div></div>
-      <div id="scan" role="status"><p class="muted">Point the camera at the barcode on the back cover.</p></div>
-      <label class="btn">${icon('camera')}Take a photo of the barcode<input class="sr-only" type="file" accept="image/*" capture="environment" data-file="barcode"></label></div>
-    ${addAsHtml()}
-    <form class="stack" data-form="search"><label class="field-group"><span class="field-label">Or search by title, author or ISBN</span><input class="input" type="search" name="q" value="${esc(query)}" enterkeyhint="search" autocomplete="off"></label>
-      <button class="btn wide">${icon('magnifying-glass')}Search</button></form>
-    <div id="results" role="status"></div>
-    <button class="btn wide" data-act="manual">${icon('pencil-simple')}Type in the details myself</button>`);
+  openSheet('Add books', `<div class="stack"><div class="btn-group fill" role="group" aria-label="How to scan"><button class="btn" data-act="mode" data-k="">One at a time</button><button class="btn" data-act="mode" data-k="stack">A whole stack</button></div>
+      <label class="row"><span class="muted">Add as</span><span class="grow">${addAsHtml()}</span></label></div>
+    <div class="cam" id="cam"><video playsinline muted aria-label="Camera"></video><div class="msg" id="cam-msg">Starting the camera…</div><div class="said" id="said" role="status" hidden></div></div>
+    <div class="stack" data-for="one"><div id="scan" role="status"><p class="muted">Point the camera at the barcode on the back cover.</p></div></div>
+    <div class="stack" data-for="stack"><div id="stack-count"></div><ul class="results" id="stack"></ul></div>
+    <label class="btn wide" id="photo">${icon('camera')}Take a photo of the barcode<input class="sr-only" type="file" accept="image/*" capture="environment" data-file="barcode"></label>
+    <div class="stack" data-for="one"><form class="field-group" data-form="search"><label class="field-label" for="q">Or search by title, author or ISBN</label><div class="row"><input class="input grow" type="search" id="q" name="q" value="${esc(lastQuery)}" enterkeyhint="search" autocomplete="off"><button class="btn btn-icon" aria-label="Search">${icon('magnifying-glass')}</button></div></form>
+      <div id="results" role="status"></div>
+      <button class="btn wide" data-act="manual">${icon('pencil-simple')}Type in the details myself</button></div>`);
+  setMode(stacking);
+  if (lastQuery) runSearch(lastQuery);
   let stop = null, closed = false;
   onSheetClose = () => { closed = true; stop?.(); };
   startCamera($('video', sheet), onScan).then((s) => {
@@ -251,14 +303,117 @@ function openAdd(query = '') {
   }).catch((e) => {
     if (closed) return;
     $('#cam').classList.add('off');
+    $('#photo').hidden = false;
     $('#cam-msg').textContent = e.name === 'NotAllowedError'
       ? 'Camera access is off. Turn it on in Settings, or take a photo of the barcode below.'
       : 'The camera isn’t available here. Take a photo of the barcode below, or search instead.';
   });
-  if (query) runSearch(query);
 }
 
-async function onScan(code) {
+function setMode(on) {
+  stacking = on;
+  sheet.querySelectorAll('[data-act=mode]').forEach((b) => b.setAttribute('aria-pressed', Boolean(b.dataset.k) === on));
+  sheet.querySelectorAll('[data-for]').forEach((el) => { el.hidden = (el.dataset.for === 'stack') !== on; });
+  // The photo is for when the live camera can't manage; with a stack it only shows if there is no camera.
+  $('#photo').hidden = on && !$('#cam').classList.contains('off');
+  $('#cam').classList.toggle('stay', on);
+  $('#said').hidden = true;
+  if (!on) return;
+  $('#stack').innerHTML = stack.map(stackRow).join('');
+  countStack();
+  stack.filter((s) => s.state === 'offline').forEach(lookUp);
+}
+
+const onScan = (code) => (stacking ? scanToStack(code) : scanOne(code));
+
+// --- a whole stack: every scanned book is added straight away
+let stack = [], stackNo = 0;
+const UNFINISHED = new Set(['looking', 'offline', 'unknown']);
+const STACK_SAYS = {
+  looking: ['arrows-clockwise', 'Looking it up…'],
+  added: ['check-circle', 'Added'],
+  arrived: ['check-circle', 'Moved from your wishlist'],
+  have: ['info', 'You already have it'],
+  unknown: ['warning', 'Not in the online catalogue'],
+  offline: ['warning', 'The catalogue can’t be reached'],
+};
+function stackRow(s) {
+  const b = books.find((x) => x.id === s.id), [ic, says] = STACK_SAYS[s.state];
+  const line = `<span class="says ${s.state}">${icon(ic, 'sm', s.state === 'looking' ? 'spin' : '')}${says}</span>`;
+  const act = (name, label, cls = '') => `<button class="btn ${cls}" data-act="${name}" data-key="${s.key}">${label}</button>`;
+  return `<li data-key="${s.key}">${b ? cover(b, 'w-row') : `<span class="cover blank none w-row" aria-hidden="true">${icon('barcode', 'lg')}</span>`}
+    <span class="grow"><strong class="title">${esc(b ? b.title : s.isbn)}</strong>${b?.author ? `<span class="small muted clip">${esc(b.author)}</span>` : ''}${line}</span>
+    ${s.state === 'added' || s.state === 'arrived' ? act('stack-undo', 'Undo') : s.state === 'unknown' ? act('stack-type', 'Type it in') : s.state === 'offline' ? act('stack-retry', 'Try again') : ''}
+    ${s.state === 'unknown' || s.state === 'offline' ? `<button class="btn btn-icon btn-ghost" data-act="stack-drop" data-key="${s.key}" aria-label="Forget ${s.isbn}">${icon('x')}</button>` : ''}</li>`;
+}
+function countStack() {
+  const el = $('#stack-count');
+  if (!el) return;
+  const n = stack.filter((s) => s.state === 'added' || s.state === 'arrived').length;
+  el.innerHTML = n || stack.length ? `<h3>${n ? `${plural(n, 'book')} added` : 'No books added yet'}</h3>` : '<p class="muted">Hold each barcode in the frame. Every book is added for you.</p>';
+}
+function paintStack(s) {
+  const li = $(`#stack [data-key="${s.key}"]`);
+  if (li) li.outerHTML = stackRow(s); else $('#stack')?.insertAdjacentHTML('afterbegin', stackRow(s));
+  countStack();
+}
+function say(kind, words) {
+  const el = $('#said');
+  if (!el) return;
+  el.className = `said ${kind}`;
+  el.innerHTML = `${icon({ good: 'check-circle', note: 'info', wait: 'arrows-clockwise' }[kind], 'md', kind === 'wait' ? 'spin' : '')}<span class="clip">${esc(words)}</span>`;
+  el.hidden = false;
+}
+// Books without details are kept, so a scan is never lost when the signal is.
+const keepWaiting = () => saveSettings({ waiting: stack.filter((s) => UNFINISHED.has(s.state)).map((s) => ({ isbn: s.isbn, state: s.state === 'unknown' ? 'unknown' : 'offline' })).reverse() }).catch(() => {});
+
+function scanToStack(code) {
+  const isbn = toIsbn13(code);
+  if (!isbn) { say('note', 'Not a book number. Try the other barcode.'); return; }
+  const again = stack.find((s) => s.isbn === isbn);
+  if (again) {
+    if (again.state === 'offline') lookUp(again); else say('note', 'Already in this stack');
+    return;
+  }
+  const s = { key: ++stackNo, isbn, state: 'looking', id: '' };
+  stack.unshift(s);
+  lookUp(s);
+}
+async function lookUp(s) {
+  s.state = 'looking';
+  paintStack(s);
+  say('wait', 'Got it. Looking it up…');
+  keepWaiting();
+  let state;
+  try {
+    const hit = books.find((b) => b.isbn === s.isbn) || await findByIsbn(s.isbn);
+    if (!stack.includes(s)) return;
+    state = hit ? await settle(s, hit) : 'unknown';
+  } catch { state = 'offline'; }
+  s.state = state;
+  paintStack(s);
+  const title = books.find((b) => b.id === s.id)?.title;
+  if (state === 'added' || state === 'arrived') say('good', `Added ${title}`);
+  else if (state === 'have') say('note', `You already have ${title}`);
+  else say('note', state === 'unknown' ? 'Not in the catalogue. Keep going, it’s saved below.' : 'No connection. Keep going, it’s saved below.');
+  keepWaiting();
+  if (!sheet.open) render();
+}
+async function settle(s, hit) {
+  const dup = findDuplicate(books, hit), as = ADD_AS[settings.addAs];
+  if (!dup) { s.id = (await addBook(hit)).id; return 'added'; }
+  s.id = dup.id;
+  if (dup.owned || !as.owned) return 'have';
+  // A wishlist book in her hands has come home.
+  const status = dup.status === 'want' ? as.status : dup.status;
+  await saveBook({ ...dup, owned: true, status, isbn: dup.isbn || hit.isbn, startedOn: dup.startedOn || (status === 'reading' ? today() : '') });
+  s.was = dup;
+  fetchCover(dup.id, hit.coverUrl).catch(() => {});
+  return 'arrived';
+}
+
+// --- one at a time
+async function scanOne(code) {
   const isbn = toIsbn13(code);
   const box = $('#scan');
   if (!box) return;
@@ -288,8 +443,9 @@ function resultRow(r, dup) {
 
 async function runSearch(q) {
   const box = $('#results');
+  lastQuery = q;
   if (!q.trim()) return;
-  if (toIsbn13(q)) { onScan(q); box.innerHTML = ''; $('#scan').scrollIntoView({ block: 'center' }); return; }
+  if (toIsbn13(q)) { scanOne(q); box.innerHTML = ''; $('#scan').scrollIntoView({ block: 'center' }); return; }
   const mine = ++searchNo;
   box.innerHTML = `<p class="row">${icon('arrows-clockwise', 'md', 'spin')}Searching…</p>`;
   try {
@@ -305,17 +461,144 @@ async function addFound(i, btn) {
   const hit = offers.get(i);
   if (!hit) return;
   btn.disabled = true;
+  const book = await addBook(hit).catch(() => null);
+  if (!book) { btn.disabled = false; return; }
+  btn.outerHTML = `<button class="btn" data-act="open" data-id="${book.id}">${icon('check')}Added</button>`;
+}
+async function addBook(hit) {
   const book = newBook(hit, settings.addAs);
   await saveBook(book);
-  btn.outerHTML = `<button class="btn" data-act="open" data-id="${book.id}">${icon('check')}Added</button>`;
-  // The picture can take a moment, so it is fetched after the book is safely stored.
-  const art = await coverFromUrl(hit.coverUrl);
-  const saved = books.find((b) => b.id === book.id);
-  if (art && saved && !saved.cover) {
-    await saveBook({ ...saved, ...art });
-    if (current?.id === book.id && !current.cover) { Object.assign(current, art); if (sheet.open) $('.hero .cover', sheet)?.replaceWith(document.createRange().createContextualFragment(cover(current, 'w-lg'))); }
-    if (!sheet.open) render();
+  // The picture and the series can take a moment, so they follow after the book is safely stored.
+  fetchCover(book.id, hit.coverUrl).catch(() => {});
+  tendSeries();
+  return book;
+}
+async function fetchCover(id, url) {
+  const art = await coverFromUrl(url);
+  const saved = books.find((b) => b.id === id);
+  if (!art || !saved || saved.cover) return;
+  await saveBook({ ...saved, ...art });
+  if (current?.id === id && !current.cover) { Object.assign(current, art); if (sheet.open) $('.hero .cover', sheet)?.replaceWith(document.createRange().createContextualFragment(cover(current, 'w-lg'))); }
+  const s = stack.find((x) => x.id === id);
+  if (s && $(`#stack [data-key="${s.key}"]`)) paintStack(s);
+  if (!sheet.open) render();
+}
+
+// --- pick my next read
+let deck = [], picked = null;
+function pickNext() {
+  const ready = nextReads(books);
+  // Every waiting book gets its turn before any comes round again.
+  deck = deck.filter((id) => ready.some((b) => b.id === id));
+  if (!deck.length) {
+    deck = ready.map((b) => b.id);
+    for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; }
+    if (deck.length > 1 && deck.at(-1) === picked) deck.unshift(deck.pop());
   }
+  picked = deck.pop();
+  visit({ to: 'next' });
+}
+function showNext() {
+  flush();
+  current = null;
+  const ready = nextReads(books), b = ready.find((x) => x.id === picked);
+  if (!b && ready.length) { pickNext(); return; }
+  if (!b) {
+    const lent = books.some((b) => b.owned && b.status === 'want');
+    openSheet('My next read', `<div class="empty">${icon('book-open', 'lg', 'icon-accent')}<h2>Nothing is waiting to be read</h2><p class="muted">${lent ? 'Your unread books are all lent out.' : 'Books you own and mark “To read” will be picked from here.'}</p><button class="btn btn-primary" data-act="add">${icon('plus')}Add a book</button></div>`);
+    return;
+  }
+  openSheet('My next read', `<div class="pickone"><button class="open" data-act="open" data-id="${b.id}" aria-label="Open ${esc(b.title)}">${cover(b)}</button>
+      <div><h2>${esc(b.title)}</h2><p>${esc(b.author)}</p><p class="small muted">${esc([b.series && b.series.name + placeIn(b.series), b.pages && plural(b.pages, 'page')].filter(Boolean).join(' · '))}</p></div></div>
+    <div class="stack"><button class="btn btn-primary wide" data-act="start-reading" data-id="${b.id}">${icon('book-open')}Start reading</button>
+      ${ready.length > 1 ? `<button class="btn wide" data-act="next">${icon('shuffle')}Pick another</button>` : '<p class="small muted centre">This is the only one waiting right now.</p>'}</div>`);
+}
+
+// --- series
+const volumes = new Map(); // series key -> { at, list }, also kept on the phone
+const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
+const groupOf = (id) => seriesGroups(books).find((g) => g.id === id);
+const rowsOf = (g) => seriesRows(g, volumes.get(g.key)?.list || [], books);
+const isOwned = (r) => Boolean(r.book?.owned);
+
+async function loadVolumes(key) {
+  const list = await seriesBooks(key);
+  const entry = { at: Date.now(), list };
+  volumes.set(key, entry);
+  await db.setSetting(`series:${key}`, entry);
+}
+function showSeries(id, trouble = false) {
+  const g = groupOf(id);
+  if (!g) { sheet.close(); return; }
+  flush();
+  current = null;
+  const rows = rowsOf(g), have = rows.filter(isOwned).length, known = volumes.has(g.key), listed = known && volumes.get(g.key).list.length > 0;
+  openSheet('Series', `<div class="stack"><h2>${esc(g.name)}</h2>
+      ${listed ? `<div><div class="progress-meta"><span>${have === rows.length ? 'You have them all' : `You have ${have} of ${rows.length}`}</span><span>${rows.filter((r) => r.book?.status === 'finished').length} finished</span></div>${bar(Math.round((have / rows.length) * 100), 'Books you have')}</div>`
+    : g.key && !known && !trouble ? `<p class="row muted" role="status">${icon('arrows-clockwise', 'md', 'spin')}Finding the other books…</p>`
+      : g.key && !known ? '<div class="row"><p class="grow muted">The full list can’t be reached.</p><button class="btn" data-act="series-retry">Try again</button></div>'
+        : '<p class="muted">Only the books you’ve added are listed here.</p>'}</div>
+    <ol class="results">${rows.map((r, i) => seriesRow(r, i)).join('')}</ol>`, { back: backTo() });
+  if (g.key && !known && !trouble) {
+    loadVolumes(g.key).then(() => { if (isOpen('series', id)) showSeries(id); }, () => { if (isOpen('series', id)) showSeries(id, true); });
+  }
+}
+function seriesRow(r, i) {
+  const b = r.book;
+  const [kind, ic, says] = !b ? ['missing', 'circle-dashed', 'Missing'] : b.lentTo ? ['good', 'hand-heart', `Lent to ${b.lentTo}`]
+    : b.owned ? ['good', 'check-circle', b.status === 'want' ? 'You have it' : `You have it · ${STATUSES[b.status]}`]
+      : b.status === 'want' ? ['wish', 'heart', 'On your wishlist'] : ['', STATUS_ICON[b.status], `${STATUSES[b.status]} · Not on your shelf`];
+  const inside = `<span class="place">${esc(r.position)}</span>${b ? cover(b, 'w-row') : `<span class="cover blank none w-row" aria-hidden="true">${icon('book-open', 'lg')}</span>`}
+    <span class="grow"><strong class="title">${esc(r.title)}</strong><span class="says ${kind}">${icon(ic, 'sm')}<span class="clip">${esc(says)}</span></span></span>`;
+  return b ? `<li><button class="open" data-act="open" data-id="${b.id}">${inside}${icon('caret-right', 'sm')}</button></li>`
+    : `<li>${inside}${r.found ? `<button class="btn" data-act="wish" data-i="${i}" aria-label="Wish for ${esc(r.title)}">${icon('heart')}Wish</button>` : ''}</li>`;
+}
+const showSeriesList = () => openSheet('My series', seriesListHtml(), { back: backTo() });
+function seriesListHtml() {
+  return `<ul class="results">${seriesGroups(books).map((g) => {
+    const rows = rowsOf(g), have = rows.filter(isOwned).length, listed = volumes.get(g.key)?.list.length > 0, whole = listed && have === rows.length;
+    return `<li><button class="open" data-act="series" data-id="${esc(g.id)}">${cover(g.books.find((b) => b.cover) || g.books[0], 'w-row')}
+      <span class="grow"><strong class="title">${esc(g.name)}</strong><span class="says ${whole ? 'good' : ''}">${whole ? `${icon('check-circle', 'sm')}You have all ${rows.length}` : listed ? `You have ${have} of ${rows.length}` : `${plural(have, 'book')} on your shelf`}</span>${listed ? bar(Math.round((have / rows.length) * 100), `Books you have in ${g.name}`) : ''}</span>${icon('caret-right', 'sm')}</button></li>`;
+  }).join('')}</ul>`;
+}
+
+// Looks up series for books that haven't been checked, one at a time so the catalogue isn't rushed.
+// Anything that fails is simply tried again the next time the app opens or a book is added.
+let tending = false, tendAgain = false;
+async function tendSeries() {
+  if (tending) { tendAgain = true; return; }
+  tending = true;
+  const month = 30 * 864e5;
+  let trouble = 0;
+  const tried = new Set();
+  while (trouble < 3 && navigator.onLine !== false) {
+    tendAgain = false;
+    const book = books.find((b) => b.series === undefined && !tried.has(b.id));
+    const key = !book && seriesGroups(books).map((g) => g.key).find((k) => k && !tried.has(k) && !(Date.now() - volumes.get(k)?.at < month));
+    if (!book && !key) { if (tendAgain) continue; break; }
+    tried.add(book?.id || key);
+    try {
+      if (key) await loadVolumes(key);
+      else await tagSeries(book.id, cleanSeries(await findSeries(book)));
+      trouble = 0;
+      if (!sheet.open) renderExtras();
+      if (isOpen('series-list')) $('.body', sheet).innerHTML = seriesListHtml();
+    } catch { trouble += 1; }
+    await pause(1100);
+  }
+  tending = false;
+  if (tendAgain && trouble < 3) tendSeries();
+}
+async function tagSeries(id, series) {
+  const i = books.findIndex((b) => b.id === id);
+  if (i < 0 || books[i].series !== undefined) return;
+  // Not an edit of hers, so the book's "updated" time stays as it was.
+  books[i] = { ...books[i], series };
+  await db.putBook(books[i]);
+  if (current?.id !== id) return;
+  current.series = series;
+  const line = $('#series-line');
+  if (line) { line.innerHTML = seriesLine(current); line.hidden = !series; }
 }
 
 // --- settings
@@ -326,7 +609,7 @@ function openSettings() {
     <div class="panel stack"><h3>Backup</h3><p class="small muted">Your ${plural(books.length, 'book')} ${books.length === 1 ? 'lives' : 'live'} only on this phone. Save a backup to iCloud Drive now and then. ${settings.lastBackup ? `Last backup: ${esc(new Date(`${settings.lastBackup}T12:00`).toLocaleDateString(undefined, { dateStyle: 'medium' }))}.` : 'No backup yet.'}</p>
       <button class="btn btn-primary wide" data-act="backup">${icon('download-simple')}Save a backup</button>
       <button class="btn wide" data-act="restore">${icon('upload-simple')}Restore from a backup</button></div>
-    <div class="panel stack small muted"><h3>About</h3><p>Moonshelf ${APP_VERSION}, built on Gridiron 1.0.1.</p><p>Book details and covers come from Open Library. Searches and scanned book numbers are sent there; your library, notes and ratings never leave this phone.</p>
+    <div class="panel stack small muted"><h3>About</h3><p>Moonshelf ${APP_VERSION}, built on Gridiron 1.0.1.</p><p>Book details and covers come from Open Library. It is sent the titles and book numbers it needs to look up; your notes, ratings and reading history never leave this phone.</p>
       <p>Typeface: IBM Plex, SIL Open Font License 1.1. Icons: Phosphor, MIT License. Barcode reader: zxing-wasm, MIT License, and zxing-cpp, Apache License 2.0.</p></div>`);
 }
 
@@ -363,16 +646,54 @@ function restore() {
     books = await db.allBooks();
     await saveSettings({ started: true, name: settings.name || String(data.settings?.name ?? '').slice(0, 40), goal: settings.goal || Math.min(999, Math.max(0, Math.round(Number(data.settings?.goal) || 0))) });
     if (sheet.open) sheet.close(); else render();
+    tendSeries();
     notify('success', 'Backup restored', changed.length ? `${plural(changed.length, 'book')} added or updated.` : 'Everything in it was already here.');
   };
   input.click();
 }
 
 // ---------------------------------------------------------------- events
+const dropFromStack = (s) => { stack = stack.filter((x) => x !== s); $(`#stack [data-key="${s.key}"]`)?.remove(); countStack(); };
+const redrawSeries = (id) => { const y = $('.body', sheet).scrollTop; showSeries(id); $('.body', sheet).scrollTop = y; };
+function openManual(isbn = '', s = null) {
+  manualFor = s;
+  draftCover = null;
+  openSheet('Add by hand', editHtml({ isbn }, true), { back: 'back-to-add', done: 'Cancel' });
+}
 const actions = {
   tab: (d) => { ui.tab = d.tab; render(); scrollTo(0, 0); },
   add: () => openAdd(),
-  'find-new': () => openAdd(ui.query),
+  'find-new': () => openAdd({ query: ui.query }),
+  'finish-stack': () => openAdd({ stacked: true }),
+  mode: (d) => setMode(Boolean(d.k)),
+  'stack-undo': async (d) => {
+    const s = stack.find((x) => x.key === +d.key);
+    if (s.was) await saveBook(s.was); else await dropBook(s.id);
+    dropFromStack(s);
+    say('note', 'Taken back out');
+  },
+  'stack-retry': (d) => lookUp(stack.find((x) => x.key === +d.key)),
+  'stack-drop': (d) => { dropFromStack(stack.find((x) => x.key === +d.key)); keepWaiting(); },
+  'stack-type': (d) => { const s = stack.find((x) => x.key === +d.key); openManual(s.isbn, s); },
+  next: pickNext,
+  'start-reading': async (d) => {
+    const b = changeStatus(books.find((x) => x.id === d.id), 'reading');
+    await saveBook(b);
+    sheet.close();
+    scrollTo(0, 0);
+    notify('success', 'Happy reading', b.title);
+  },
+  'series-list': () => visit({ to: 'series-list' }),
+  series: (d) => visit({ to: 'series', id: d.id }),
+  'series-retry': () => showSeries(trail.at(-1).id),
+  wish: async (d) => {
+    const { id } = trail.at(-1), found = rowsOf(groupOf(id))[+d.i].found;
+    const book = newBook(found, 'wish');
+    await saveBook(book);
+    fetchCover(book.id, found.coverUrl).then(() => { if (isOpen('series', id)) redrawSeries(id); }).catch(() => {});
+    redrawSeries(id);
+  },
+  back: () => { trail.pop(); const step = trail.at(-1); steps[step.to]({ ...step, focus: '' }); },
   open: (d) => openBook(d.id, d.focus),
   close: () => sheet.close(),
   settings: openSettings,
@@ -388,12 +709,12 @@ const actions = {
   'add-found': (d, btn) => addFound(+d.i, btn),
   edit: () => { flush(); draftCover = null; openSheet('Edit details', editHtml(current, false), { back: 'back-to-book', done: 'Cancel' }); },
   'back-to-book': () => openBook(current.id),
-  manual: (d) => { draftCover = null; openSheet('Add by hand', editHtml({ isbn: d.isbn || '' }, true), { back: 'add', done: 'Cancel' }); },
+  manual: (d) => openManual(d.isbn),
+  'back-to-add': () => visit({ to: 'add' }),
   delete: async () => {
     const gone = current;
     clearTimeout(saveTimer); saveTimer = 0; current = null;
-    await guard(db.deleteBook(gone.id));
-    books = books.filter((b) => b.id !== gone.id);
+    await dropBook(gone.id);
     sheet.close();
     notify('info', 'Removed from your library', gone.title, { label: 'Undo', run: async () => { await saveBook(gone); render(); } });
   },
@@ -433,7 +754,9 @@ document.addEventListener('change', async (e) => {
     t.value = '';
     if (t.dataset.file === 'barcode') {
       const code = await readPhoto(file).catch(() => null);
-      if (code) onScan(code); else $('#scan').innerHTML = '<p>No barcode found in that photo. Fill the frame with the barcode and keep it sharp.</p>';
+      if (code) onScan(code);
+      else if (stacking) say('note', 'No barcode found in that photo');
+      else $('#scan').innerHTML = '<p>No barcode found in that photo. Fill the frame with the barcode and keep it sharp.</p>';
     } else {
       draftCover = await coverFromBlob(file).catch(() => null);
       if (!draftCover) { notify('danger', 'That picture can’t be used', 'Choose a photo or a screenshot.'); return; }
@@ -458,14 +781,25 @@ document.addEventListener('submit', async (e) => {
     const isbn = data.isbn.trim() ? toIsbn13(data.isbn) : '';
     const fail = (msg) => { const p = $('#form-error'); p.innerHTML = `${icon('x-circle', 'sm')}${esc(msg)}`; p.hidden = false; };
     if (!data.title.trim()) return fail('Give the book a title.');
+    if (data.position.trim() && !data.series.trim()) return fail('Name the series, or clear the book number.');
+    if (data.position.trim() && !span(data.position)) return fail('The book number should be a number, like 2.');
     if (isbn === null) return fail('That ISBN has a wrong digit. Check it against the back cover, or leave it empty.');
     const details = { title: data.title.trim(), author: data.author.trim(), pages: Math.round(+data.pages) || null, year: Math.round(+data.year) || null, isbn };
+    const name = data.series.trim(), before = isNew ? undefined : current.series;
+    if (name) {
+      // Joining a series that is already on the shelf brings its full list along.
+      const same = before && seriesId(before.name) === seriesId(name) ? before : seriesGroups(books).find((g) => g.id === seriesId(name));
+      details.series = cleanSeries({ key: same?.key, name, position: data.position.trim() });
+    } else if (before) details.series = null;
     if (isNew) {
       const dup = findDuplicate(books, details);
       if (dup && !form.dataset.sure) { form.dataset.sure = '1'; return fail(`You already have “${dup.title}”. Tap Add book again if this is another copy.`); }
       const book = { ...newBook(details, settings.addAs), ...draftCover };
       await saveBook(book);
-      openAdd();
+      if (manualFor) { Object.assign(manualFor, { state: 'added', id: book.id }); keepWaiting(); }
+      manualFor = null;
+      tendSeries();
+      visit({ to: 'add' });
       notify('success', 'Added to your library', book.title);
     } else {
       Object.assign(current, details, draftCover);
@@ -483,6 +817,11 @@ async function start() {
   try {
     books = await db.allBooks();
     settings = { ...DEFAULTS, ...(await db.getSetting('settings')) };
+    stack = settings.waiting.map((w) => ({ key: ++stackNo, isbn: w.isbn, state: w.state, id: '' })).reverse();
+    for (const { key } of seriesGroups(books)) {
+      const kept = key && await db.getSetting(`series:${key}`);
+      if (kept) volumes.set(key, kept);
+    }
   } catch (e) {
     console.error(e);
     view.innerHTML = '<div class="panel empty"><h2>Your library couldn’t be opened</h2><p class="muted">Close the app completely and open it again. If you are using Private Browsing, switch to a normal tab.</p></div>';
@@ -490,6 +829,8 @@ async function start() {
   }
   applyTheme();
   render();
+  tendSeries();
+  addEventListener('online', tendSeries);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const hadOne = Boolean(navigator.serviceWorker.controller);
     const reg = await navigator.serviceWorker.register('sw.js').catch(() => null);

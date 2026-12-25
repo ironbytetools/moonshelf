@@ -51,6 +51,7 @@ export function newBook(found, addAs = 'want') {
     cover: '', color: '', status: as.status, owned: as.owned,
     page: 0, rating: 0, notes: '', lentTo: '', lentOn: '',
     startedOn: as.status === 'reading' ? today() : '', finishedOn: '',
+    series: cleanSeries(found.series),
     added: now, updated: now,
   };
 }
@@ -84,7 +85,7 @@ export const SORTS = {
 export function select(books, { filter, sort, query }) {
   const words = plain(query).split(' ').filter(Boolean);
   // A search looks through everything, so a wishlist book is never "missing".
-  const test = words.length ? (b) => { const hay = plain(`${b.title} ${b.author} ${b.notes} ${b.lentTo} ${b.isbn}`); return words.every((w) => hay.includes(w)); } : FILTERS[filter].test;
+  const test = words.length ? (b) => { const hay = plain(`${b.title} ${b.author} ${b.notes} ${b.lentTo} ${b.isbn} ${b.series?.name || ''}`); return words.every((w) => hay.includes(w)); } : FILTERS[filter].test;
   return books.filter(test).sort(SORTS[sort].cmp);
 }
 
@@ -105,6 +106,69 @@ export function yearSummary(books, year) {
   };
 }
 
+// --- Choosing the next read ------------------------------------------------
+// Books she owns, has at home and hasn't started. Within a series only the earliest one waits its turn.
+export function nextReads(books) {
+  const waiting = books.filter((b) => b.owned && b.status === 'want' && !b.lentTo);
+  const at = (b) => span(b.series?.position)?.[0] ?? Infinity;
+  return waiting.filter((b) => !b.series || !waiting.some((o) => o !== b && o.series && plain(o.series.name) === plain(b.series.name) && at(o) < at(b)));
+}
+
+// --- Series ---------------------------------------------------------------
+// book.series is { key, name, position }, null when the book is not in a series,
+// and undefined until the catalogue has been asked.
+// A position is "2", "2.5", or "1-4" for a box set.
+export function span(position) {
+  const m = /^(\d{1,4}(?:\.\d{1,2})?)(?:\s*[-–]\s*(\d{1,4}(?:\.\d{1,2})?))?$/.exec(String(position ?? '').trim());
+  if (!m) return null;
+  const from = +m[1], to = m[2] === undefined ? from : +m[2];
+  return to >= from ? [from, to] : null;
+}
+export function cleanSeries(s) {
+  if (s === undefined) return undefined;
+  const name = text(s?.name, 200).trim();
+  if (!name) return null;
+  return { key: /^OL\d+L$/.test(s.key) ? s.key : '', name, position: span(s.position) ? String(s.position).trim() : '' };
+}
+export const seriesId = (name) => plain(name) || String(name);
+
+export function seriesGroups(books) {
+  const groups = new Map();
+  for (const b of books) {
+    if (!b.series) continue;
+    const id = seriesId(b.series.name);
+    if (!groups.has(id)) groups.set(id, { id, name: b.series.name, key: '', books: [] });
+    const g = groups.get(id);
+    g.key ||= b.series.key;
+    g.books.push(b);
+  }
+  return [...groups.values()].sort((a, b) => byTitle({ title: a.name }).localeCompare(byTitle({ title: b.name })));
+}
+
+// One row per book of the series: { position, title, author, book, found }. A row without a book is missing.
+export function seriesRows(group, volumes, books) {
+  const ownedFirst = [...group.books].sort((a, b) => b.owned - a.owned);
+  const known = new Set(volumes.map((v) => plain(v.title)));
+  const used = new Set();
+  const rows = volumes.map((v) => {
+    const n = +v.position;
+    const book = ownedFirst.find((b) => plain(b.title) === plain(v.title))
+      || ownedFirst.find((b) => { const s = span(b.series.position); return s && s[0] <= n && n <= s[1] && !known.has(plain(b.title)); })
+      || findDuplicate(books, v);
+    if (book) used.add(book.id);
+    return { position: v.position, title: v.title, author: v.author, book, found: v };
+  });
+  for (const b of group.books) if (!used.has(b.id)) rows.push({ position: b.series.position, title: b.title, author: b.author, book: b });
+  if (!volumes.length) {
+    // The full list isn't known, but a gap between two numbers still shows a missing book.
+    const spans = group.books.map((b) => span(b.series.position)).filter(Boolean);
+    const last = Math.min(60, Math.max(0, ...spans.map((s) => s[1])));
+    for (let n = 1; n < last; n++) if (!spans.some((s) => s[0] <= n && n <= s[1])) rows.push({ position: String(n), title: `Book ${n}`, author: '' });
+  }
+  const at = (r) => span(r.position)?.[0] ?? Infinity;
+  return rows.sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)));
+}
+
 // --- Backup files ---------------------------------------------------------
 export const makeBackup = (books, settings) => ({ app: 'moonshelf', version: 1, savedOn: today(), settings, books });
 
@@ -123,6 +187,7 @@ export function cleanBook(b) {
     status: Object.hasOwn(STATUSES, b.status) ? b.status : 'want', owned: b.owned !== false,
     page: whole(b.page), rating: Math.min(5, whole(b.rating)), notes: text(b.notes, 20000),
     lentTo: text(b.lentTo), lentOn: date(b.lentOn), startedOn: date(b.startedOn), finishedOn: date(b.finishedOn),
+    series: cleanSeries(b.series),
     added: whole(b.added) || Date.now(), updated: whole(b.updated) || Date.now(),
   };
 }
