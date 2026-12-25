@@ -1,0 +1,137 @@
+// Pure book logic: no DOM, no storage, so it can be tested on its own.
+
+export const STATUSES = { want: 'To read', reading: 'Reading', finished: 'Finished', stopped: 'Set aside' };
+
+// What "Add" means on the scan and search screens.
+export const ADD_AS = {
+  want: { label: 'To read', status: 'want', owned: true },
+  reading: { label: 'Reading now', status: 'reading', owned: true },
+  finished: { label: 'Already read', status: 'finished', owned: true },
+  wish: { label: 'Wishlist', status: 'want', owned: false },
+};
+
+export const FILTERS = {
+  all: { label: 'On my shelf', test: (b) => b.owned },
+  want: { label: 'To read', test: (b) => b.owned && b.status === 'want' },
+  reading: { label: 'Reading', test: (b) => b.status === 'reading' },
+  finished: { label: 'Finished', test: (b) => b.status === 'finished' },
+  lent: { label: 'Lent out', test: (b) => Boolean(b.lentTo) },
+  wish: { label: 'Wishlist', test: (b) => !b.owned && b.status === 'want' },
+  every: { label: 'Everything', test: () => true },
+};
+
+export function today(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+export function toIsbn13(raw) {
+  const s = String(raw ?? '').replace(/[\s-]/g, '').toUpperCase();
+  if (/^97[89]\d{10}$/.test(s)) return check13(s.slice(0, 12)) === s[12] ? s : null;
+  if (/^\d{9}[\dX]$/.test(s)) {
+    const sum = [...s].reduce((t, c, i) => t + (c === 'X' ? 10 : +c) * (10 - i), 0);
+    if (sum % 11) return null;
+    const body = '978' + s.slice(0, 9);
+    return body + check13(body);
+  }
+  return null;
+}
+function check13(twelve) {
+  const sum = [...twelve].reduce((t, c, i) => t + c * (i % 2 ? 3 : 1), 0);
+  return String((10 - (sum % 10)) % 10);
+}
+
+export function newBook(found, addAs = 'want') {
+  const as = ADD_AS[addAs];
+  const now = Date.now();
+  return {
+    id: crypto.randomUUID(),
+    title: found.title, author: found.author || '', isbn: found.isbn || '',
+    year: found.year || null, pages: found.pages || null,
+    cover: '', color: '', status: as.status, owned: as.owned,
+    page: 0, rating: 0, notes: '', lentTo: '', lentOn: '',
+    startedOn: as.status === 'reading' ? today() : '', finishedOn: '',
+    added: now, updated: now,
+  };
+}
+
+export function changeStatus(book, status) {
+  const next = { ...book, status };
+  if (status === 'reading' && !next.startedOn) next.startedOn = today();
+  if (status === 'finished') {
+    if (!next.finishedOn) next.finishedOn = today();
+    if (next.pages) next.page = next.pages;
+  }
+  return next;
+}
+
+const plain = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/\s+/g, ' ').trim();
+const surname = (author) => plain(author.split(',')[0]).split(' ').pop();
+const byTitle = (b) => plain(b.title).replace(/^(the|an|a) /, '');
+
+export function findDuplicate(books, found) {
+  return books.find((b) => (found.isbn && b.isbn === found.isbn)
+    || (plain(b.title) === plain(found.title) && plain(b.title) !== '' && surname(b.author) === surname(found.author || '')));
+}
+
+export const SORTS = {
+  added: { label: 'Newest first', cmp: (a, b) => b.added - a.added },
+  title: { label: 'Title', cmp: (a, b) => byTitle(a).localeCompare(byTitle(b)) },
+  author: { label: 'Author', cmp: (a, b) => surname(a.author).localeCompare(surname(b.author)) || byTitle(a).localeCompare(byTitle(b)) },
+  rating: { label: 'Favourites first', cmp: (a, b) => b.rating - a.rating || b.added - a.added },
+};
+
+export function select(books, { filter, sort, query }) {
+  const words = plain(query).split(' ').filter(Boolean);
+  // A search looks through everything, so a wishlist book is never "missing".
+  const test = words.length ? (b) => { const hay = plain(`${b.title} ${b.author} ${b.notes} ${b.lentTo} ${b.isbn}`); return words.every((w) => hay.includes(w)); } : FILTERS[filter].test;
+  return books.filter(test).sort(SORTS[sort].cmp);
+}
+
+export function yearSummary(books, year) {
+  const done = books.filter((b) => b.status === 'finished' && b.finishedOn.startsWith(`${year}-`))
+    .sort((a, b) => a.finishedOn.localeCompare(b.finishedOn));
+  const months = [];
+  for (const b of done) {
+    const m = +b.finishedOn.slice(5, 7);
+    if (months.at(-1)?.month !== m) months.push({ month: m, books: [] });
+    months.at(-1).books.push(b);
+  }
+  const rated = done.filter((b) => b.rating);
+  return {
+    count: done.length, months,
+    pages: done.reduce((t, b) => t + (b.pages || 0), 0),
+    rating: rated.length ? rated.reduce((t, b) => t + b.rating, 0) / rated.length : 0,
+  };
+}
+
+// --- Backup files ---------------------------------------------------------
+export const makeBackup = (books, settings) => ({ app: 'moonshelf', version: 1, savedOn: today(), settings, books });
+
+const text = (v, max = 500) => (typeof v === 'string' ? v.slice(0, max) : '');
+const whole = (v) => (Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+const date = (v) => (/^\d{4}-\d\d-\d\d$/.test(v) ? v : '');
+
+export function cleanBook(b) {
+  if (!b || typeof b !== 'object' || !text(b.title).trim()) return null;
+  return {
+    id: /^[\w-]{8,64}$/.test(b.id) ? b.id : crypto.randomUUID(),
+    title: text(b.title), author: text(b.author), isbn: toIsbn13(b.isbn) || '',
+    year: whole(b.year) || null, pages: whole(b.pages) || null,
+    cover: /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$|^https:\/\/covers\.openlibrary\.org\/[\w/.-]+$/.test(b.cover) ? b.cover : '',
+    color: /^#[0-9a-f]{6}$/i.test(b.color) ? b.color : '',
+    status: Object.hasOwn(STATUSES, b.status) ? b.status : 'want', owned: b.owned !== false,
+    page: whole(b.page), rating: Math.min(5, whole(b.rating)), notes: text(b.notes, 20000),
+    lentTo: text(b.lentTo), lentOn: date(b.lentOn), startedOn: date(b.startedOn), finishedOn: date(b.finishedOn),
+    added: whole(b.added) || Date.now(), updated: whole(b.updated) || Date.now(),
+  };
+}
+
+// Restoring never deletes. Where both sides hold a book, the later edit wins.
+export function mergeBackup(books, file) {
+  if (file?.app !== 'moonshelf' || !Array.isArray(file.books)) throw new Error('not-a-backup');
+  if (file.version > 1) throw new Error('newer-backup');
+  const mine = new Map(books.map((b) => [b.id, b]));
+  const changed = file.books.map(cleanBook).filter((b) => b && !(mine.get(b.id)?.updated >= b.updated));
+  return changed;
+}

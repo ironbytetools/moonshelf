@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-density="touch">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Moonshelf</title>
+<meta name="description" content="A personal book library that lives on your phone.">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0e1116">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Moonshelf">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="gridiron/tokens.css">
+<link rel="stylesheet" href="gridiron/components.css">
+<link rel="stylesheet" href="gridiron-phone.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main id="view"></main>
+<nav id="tabs" aria-label="Main" hidden>
+  <button class="tabbtn" data-act="tab" data-tab="library"><svg class="icon icon-lg" aria-hidden="true"><use href="gridiron/icons.svg#i-books"/></svg>Library</button>
+  <button class="btn btn-primary" data-act="add"><svg class="icon icon-md" aria-hidden="true"><use href="gridiron/icons.svg#i-plus"/></svg>Add a book</button>
+  <button class="tabbtn" data-act="tab" data-tab="year"><svg class="icon icon-lg" aria-hidden="true"><use href="gridiron/icons.svg#i-flag"/></svg>My year</button>
+</nav>
+<dialog id="sheet"></dialog>
+<div id="toasts" class="toast-region" role="status" aria-live="polite" popover="manual"></div>
+<noscript>This library needs JavaScript turned on.</noscript>
+<script src="gridiron/panels.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

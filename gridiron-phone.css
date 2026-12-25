@@ -1,0 +1,31 @@
+/* Phone layer for Gridiron 1.0.1. tokens.css and components.css stay exactly as shipped;
+   this file only sets token values: pink accents, a "touch" density and a few phone sizes.
+   Candidate additions for a Gridiron minor release. */
+@font-face{font-family:'IBM Plex Sans';font-weight:400;font-display:swap;src:url(fonts/ibm-plex-sans-400.woff2) format('woff2')}
+@font-face{font-family:'IBM Plex Sans';font-weight:600;font-display:swap;src:url(fonts/ibm-plex-sans-600.woff2) format('woff2')}
+@font-face{font-family:'IBM Plex Sans';font-weight:400;font-display:swap;src:url(fonts/ibm-plex-sans-400-ext.woff2) format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-017F,U+0192,U+01A0-01FF,U+0218-021B,U+1E00-1EFF}
+@font-face{font-family:'IBM Plex Sans';font-weight:600;font-display:swap;src:url(fonts/ibm-plex-sans-600-ext.woff2) format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-017F,U+0192,U+01A0-01FF,U+0218-021B,U+1E00-1EFF}
+@font-face{font-family:'IBM Plex Mono';font-weight:400;font-display:swap;src:url(fonts/ibm-plex-mono-400.woff2) format('woff2')}
+
+:root,[data-theme="dark"],[data-theme="hc"]{color-scheme:dark}
+[data-theme="light"]{color-scheme:light}
+:root,[data-theme="dark"]{
+  --color-accent:#ff85c2;--color-accent-hover:#ffa3d1;--color-on-accent:#2b0a1b;--color-focus:#ff85c2;
+  --color-bg-selected:#3b1a2d;--color-bg-selected-hover:#4a2139;
+}
+[data-theme="light"]{
+  --color-accent:#b51a6b;--color-accent-hover:#98125a;--color-on-accent:#ffffff;--color-focus:#b51a6b;
+  --color-bg-selected:#fce3ef;--color-bg-selected-hover:#f8d0e3;
+}
+[data-theme="hc"]{
+  --color-accent:#ffa8d6;--color-accent-hover:#ffc7e4;--color-on-accent:#000000;
+  --color-bg-selected:#4a0f30;--color-bg-selected-hover:#5e163f;
+}
+/* 44px is Apple's minimum touch size; 16px text stops iPhone Safari zooming into form fields. */
+[data-density="touch"]{--control-h:44px;--row-h:52px;--pad-x:12px;--pad-panel:16px;--fs-body:16px;--hit-min:44px}
+:root{
+  --h-tabbar:56px;--w-page:640px;
+  --h-spine:148px;--w-spine:36px;--h-shelf-edge:6px;
+  --w-cover-min:96px;--w-cover-row:52px;--w-cover-lg:104px;
+  --spine-ink-dark:#0e1116;--spine-ink-light:#ffffff;
+}
