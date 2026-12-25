@@ -5,10 +5,30 @@ const API = 'https://openlibrary.org';
 const COVERS = 'https://covers.openlibrary.org/b/id';
 const FIELDS = 'key,title,author_name,first_publish_year,cover_i,number_of_pages_median';
 
-async function getJson(url) {
+async function ask(url) {
   const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
   if (!res.ok) throw new Error(`catalogue ${res.status}`);
   return res.json();
+}
+
+// Connections to the catalogue sometimes drop or hang. When one fails, or is quiet for a while,
+// another is tried alongside it and the first good answer wins.
+export function getJson(url, { tries = 4, patience = 2500 } = {}) {
+  return new Promise((resolve, reject) => {
+    let started = 0, failed = 0, done = false, timer;
+    const attempt = () => {
+      clearTimeout(timer);
+      if (done || started === tries) return;
+      started += 1;
+      timer = setTimeout(attempt, patience);
+      ask(url).then((data) => { done = true; clearTimeout(timer); resolve(data); }, (e) => {
+        failed += 1;
+        if (done) return;
+        if (failed === tries || /catalogue 4/.test(e.message)) { done = true; clearTimeout(timer); reject(e); } else if (failed === started) { clearTimeout(timer); timer = setTimeout(attempt, 300); }
+      });
+    };
+    attempt();
+  });
 }
 
 const fromSearch = (d) => ({

@@ -4,7 +4,7 @@ import { searchBooks, findByIsbn } from './lookup.js';
 import { spineColor, inkOn, coverFromBlob, coverFromUrl } from './covers.js';
 import { startCamera, readPhoto } from './scanner.js';
 
-const APP_VERSION = '1.2';
+const APP_VERSION = '1.3';
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $('#view'), sheet = $('#sheet');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

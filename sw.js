@@ -1,5 +1,5 @@
 // Keeps the whole app on the phone so it opens with no signal. Bump VERSION on every release.
-const VERSION = 'v1.2';
+const VERSION = 'v1.3';
 const CACHE = `moonshelf-${VERSION}`;
 const FILES = ['./', 'app.css', 'manifest.webmanifest', 'js/app.js', 'js/db.js', 'js/books.js', 'js/lookup.js', 'js/covers.js', 'js/scanner.js',
   'vendor/zxing-reader.js', 'vendor/zxing_reader.wasm', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
