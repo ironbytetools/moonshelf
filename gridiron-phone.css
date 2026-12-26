@@ -25,7 +25,27 @@
 [data-density="touch"]{--control-h:44px;--row-h:52px;--pad-x:12px;--pad-panel:16px;--fs-body:16px;--hit-min:44px}
 :root{
   --h-tabbar:56px;--w-page:640px;
-  --h-spine:148px;--w-spine:36px;--h-shelf-edge:6px;
+  --h-spine:156px;--w-side:10px;--h-scene:128px;--w-cover-shelf:112px;--w-garland:120px;--w-moon:72px;--w-glow:220px;--motion-arrive:600ms;--w-spine:36px;--h-shelf-edge:6px;
   --w-cover-min:96px;--w-cover-row:52px;--w-cover-lg:104px;--w-cover-pick:180px;
   --spine-ink-dark:#0e1116;--spine-ink-light:#ffffff;
 }
+/* Cloth covers for books without a picture. */
+:root{--book-1:#8c4a5e;--book-2:#4f6f58;--book-3:#d59aa9;--book-4:#3f4f74;--book-5:#a85638;--book-6:#d3a75a;--book-7:#3f7077;--book-8:#e6d3bb}
+/* Cozy drawings and the bookcase: warm wood, lamplight, and the pink accent. */
+:root,[data-theme="dark"],[data-theme="hc"]{
+  --art-wood:#7a5040;--art-wood-lit:#9a6a54;--art-wood-dark:#4d3129;--art-back:#2a1c1e;--art-wall:#1d1a26;
+  --art-pink:#ff85c2;--art-pink-dark:#d0588f;--art-cream:#f6e7d6;--art-cream-dark:#d9c2ab;
+  --art-leaf:#6fae7c;--art-leaf-dark:#457a56;--art-glow:#ffd27d;--art-glow-dark:#d79f45;
+  --art-metal:#a98f86;--art-night:#2c2f55;--art-glass:#a9c3d9;--art-fur:#c9b3a6;--art-fur-dark:#a58d80;--art-ink:#2b0a1b;
+  --art-sky:#1b2145;--art-cloud:#3a4170;--art-hill:#232a3d;--art-hill-far:#2e3560;--art-moon:#ffe9b8;--art-moon-dark:#3a4170;--art-halo:rgba(255,210,125,.32);
+  --shelf-shade:rgba(0,0,0,.45);--spine-shine:rgba(255,255,255,.16);--spine-shade:rgba(0,0,0,.24);
+}
+[data-theme="light"]{
+  --art-wood:#b98464;--art-wood-lit:#d6a585;--art-wood-dark:#8a5c43;--art-back:#e9d6c6;--art-wall:#fbeaf1;
+  --art-pink:#e0609f;--art-pink-dark:#b51a6b;--art-cream:#fff6ea;--art-cream-dark:#e6cfb8;
+  --art-leaf:#6aa877;--art-leaf-dark:#437a54;--art-glow:#ffc65c;--art-glow-dark:#cf942f;
+  --art-metal:#a1837a;--art-night:#4a4f86;--art-glass:#a6c6dc;--art-fur:#a98f82;--art-fur-dark:#866c60;--art-ink:#2b0a1b;
+  --art-sky:#bfe0f2;--art-cloud:#ffffff;--art-hill:#8fbf8f;--art-hill-far:#b4d6b0;--art-moon:#ffdf9a;--art-moon-dark:#a9cfe4;--art-halo:rgba(255,198,92,.45);
+  --shelf-shade:rgba(77,49,41,.28);--spine-shine:rgba(255,255,255,.24);--spine-shade:rgba(0,0,0,.16);
+}
+[data-theme="hc"]{--art-back:#000000;--art-wall:#000000;--shelf-shade:rgba(0,0,0,0);--spine-shine:rgba(255,255,255,0);--spine-shade:rgba(0,0,0,0)}

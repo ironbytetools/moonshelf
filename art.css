@@ -1,0 +1,18 @@
+/* Colours for the drawings. Fills come only from the --art tokens in gridiron-phone.css. */
+.art{display:block;overflow:visible}
+.a-line{fill:none;stroke-linecap:square;stroke-linejoin:miter}
+.a-wood{fill:var(--art-wood)}.a-wood2{fill:var(--art-wood-lit)}.a-wood3{fill:var(--art-wood-dark)}
+.a-pink{fill:var(--art-pink)}.a-pink2{fill:var(--art-pink-dark)}
+.a-cream{fill:var(--art-cream)}.a-cream2{fill:var(--art-cream-dark)}
+.a-leaf{fill:var(--art-leaf)}.a-leaf2{fill:var(--art-leaf-dark)}
+.a-glow{fill:var(--art-glow)}.a-glow2{fill:var(--art-glow-dark)}.a-halo{fill:var(--art-glow);opacity:.18}
+.a-metal{fill:var(--art-metal)}.a-night{fill:var(--art-night)}.a-glass{fill:var(--art-glass);opacity:.45}
+.a-fur{fill:var(--art-fur)}.a-fur2{fill:var(--art-fur-dark)}
+.a-wall{fill:var(--art-wall)}.a-sky{fill:var(--art-sky)}.a-cloud{fill:var(--art-cloud)}.a-hill{fill:var(--art-hill)}.a-hill2{fill:var(--art-hill-far)}
+.a-moon{fill:var(--art-moon)}.a-moon2{fill:var(--art-moon-dark)}
+.s-ink{stroke:var(--art-ink)}.s-leaf2{stroke:var(--art-leaf-dark)}.s-metal{stroke:var(--art-metal)}
+.s-wood{stroke:var(--art-wood)}.s-wood2{stroke:var(--art-wood-lit)}.s-pink{stroke:var(--art-pink)}.s-pink2{stroke:var(--art-pink-dark)}
+.s-cream{stroke:var(--art-cream)}.s-cream2{stroke:var(--art-cream-dark)}.s-cream3{stroke:var(--art-metal)}
+.s-glow2{stroke:var(--art-glow-dark)}.s-glass{stroke:var(--art-cream);opacity:.5}
+[data-theme=light] .stars{display:none}
+:not([data-theme=light])>body .clouds{display:none}

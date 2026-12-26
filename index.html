@@ -18,13 +18,16 @@
 <link rel="stylesheet" href="gridiron/tokens.css">
 <link rel="stylesheet" href="gridiron/components.css">
 <link rel="stylesheet" href="gridiron-phone.css">
+<link rel="stylesheet" href="art.css">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <main id="view"></main>
 <nav id="tabs" aria-label="Main" hidden>
   <button class="tabbtn" data-act="tab" data-tab="library"><svg class="icon icon-lg" aria-hidden="true"><use href="gridiron/icons.svg#i-books"/></svg>Library</button>
-  <button class="btn btn-primary" data-act="add"><svg class="icon icon-md" aria-hidden="true"><use href="gridiron/icons.svg#i-plus"/></svg>Add a book</button>
+  <button class="tabbtn" data-act="tab" data-tab="series"><svg class="icon icon-lg" aria-hidden="true"><use href="gridiron/icons.svg#i-stack"/></svg>Series</button>
+  <button class="btn btn-primary" data-act="add" aria-label="Add a book"><svg class="icon icon-lg" aria-hidden="true"><use href="gridiron/icons.svg#i-plus"/></svg></button>
+  <button class="tabbtn" data-act="tab" data-tab="rewards"><svg class="icon icon-lg" aria-hidden="true"><use href="gridiron/icons.svg#i-moon-stars"/></svg>Rewards</button>
   <button class="tabbtn" data-act="tab" data-tab="year"><svg class="icon icon-lg" aria-hidden="true"><use href="gridiron/icons.svg#i-flag"/></svg>My year</button>
 </nav>
 <dialog id="sheet"></dialog>

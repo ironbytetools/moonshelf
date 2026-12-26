@@ -1,12 +1,12 @@
 // Cover pictures are shrunk and kept with the book, so the shelf works offline and backups are complete.
 const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-// A book with no cover picture takes one of Gridiron's eight chart colours, always the same one.
+// A book with no cover picture takes one of eight cloth colours, always the same one.
 export function spineColor(book) {
   if (book.color) return book.color;
   let h = 0;
   for (const c of book.title + book.author) h = (h * 31 + c.codePointAt(0)) >>> 0;
-  return token(`--chart-${(h % 8) + 1}`);
+  return token(`--book-${(h % 8) + 1}`);
 }
 
 export function inkOn(hex) {

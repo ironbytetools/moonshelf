@@ -96,3 +96,36 @@ export async function seriesBooks(key) {
     return { ...fromSearch(d), position: String(n), series: { key, name: d.series_name?.[i] || '', position: String(n) } };
   });
 }
+
+// Books like this one: popular books in the catalogue that share its subjects, closest first.
+const VAGUE = /^(fiction|general|historical|literary|drama|novels?|literature|adaptations|textbooks|english_literature|american_literature|large_type_books|new_york_times.*|nyt.*|serie.*|open_library.*|accessible_book|protected_daisy|in_library|form.*|juvenile_fiction|fiction,?_+general|.*(translation|language|specimen|coloring|criticism).*|.*\d.*)$/;
+const LATIN = /^[\p{Script=Latin}\p{N}\p{P}\p{S}\s]+$/u;
+export async function relatedBooks(book, owned = []) {
+  const q = book.isbn ? `isbn:${book.isbn}` : `${book.title} ${book.author.split(',')[0]}`;
+  const find = async (query) => (await getJson(`${API}/search.json?q=${encodeURIComponent(query.trim())}&fields=key,title,author_name,subject_key&limit=1`)).docs?.[0];
+  let self = await find(q);
+  if (book.isbn && !(self?.subject_key?.length > 3)) self = (await find(`${book.title} ${book.author.split(',')[0]}`)) || self;
+  const subjects = (self?.subject_key || []).filter((s) => !VAGUE.test(s) && /^[a-z0-9_\-()'&.,]+$/.test(s)).slice(0, 25);
+  if (!subjects.length) return [];
+  const query = `subject_key:(${subjects.map((s) => `"${s}"`).join(' OR ')}) AND readinglog_count:[400 TO *] AND language:eng`;
+  const { docs = [] } = await getJson(`${API}/search.json?q=${encodeURIComponent(query)}&lang=en&fields=${FIELDS},editions,editions.title&limit=40`);
+  const authors = new Set(), out = [];
+  for (const d of docs) {
+    const hit = fromSearch(d), english = d.editions?.docs?.[0]?.title;
+    if (!LATIN.test(hit.title) || (english && english.split(' ')[0].toLowerCase() !== hit.title.split(' ')[0].toLowerCase())) hit.title = english || '';
+    const place = span(hit.series?.position);
+    // The first of a series is the way in, and one book per author keeps the row varied.
+    if (d.key === self.key || !hit.title || !hit.coverUrl || (place && place[0] > 1) || authors.has(hit.author) || findDuplicate([book], hit) || findDuplicate(owned, hit)) continue;
+    authors.add(hit.author);
+    out.push({ ...hit, work: d.key });
+    if (out.length === 10) break;
+  }
+  return out;
+}
+
+// What a book is about, as plain text.
+export async function describe(work) {
+  if (!/^\/works\/OL\d+W$/.test(work)) return '';
+  const d = (await getJson(`${API}${work}.json`)).description;
+  return String(d?.value ?? d ?? '').split(/\n-{3,}|\(\[source|\[source|\n\*{3}/i)[0].replace(/\[([^\]]+)\](\([^)]*\)|\[\d+\])/g, '$1').replace(/[*_]{1,3}/g, '').trim().slice(0, 1500);
+}
