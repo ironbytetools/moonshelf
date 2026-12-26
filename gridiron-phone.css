@@ -49,3 +49,8 @@
   --shelf-shade:rgba(77,49,41,.28);--spine-shine:rgba(255,255,255,.24);--spine-shade:rgba(0,0,0,.16);
 }
 [data-theme="hc"]{--art-back:#000000;--art-wall:#000000;--shelf-shade:rgba(0,0,0,0);--spine-shine:rgba(255,255,255,0);--spine-shade:rgba(0,0,0,0)}
+/* Seasons only repaint the hills and add a few colours. */
+:root{--art-snow:#f1f5ff;--art-petal:#ffd3e6;--art-ember:#d9713c;--motion-drift:14s}
+[data-season=winter]{--art-hill:#7682b5;--art-hill-far:#56619a}[data-season=winter][data-theme=light]{--art-hill:#f7fbff;--art-hill-far:#dfeaf5;--art-snow:#d6e5f6}
+[data-season=spring]{--art-hill:#2f4a48;--art-hill-far:#5b4570}[data-season=spring][data-theme=light]{--art-hill:#a5d39b;--art-hill-far:#f3c3d8}
+[data-season=autumn]{--art-hill:#5a3a35;--art-hill-far:#6e4a44}[data-season=autumn][data-theme=light]{--art-hill:#d99a5b;--art-hill-far:#e9c48c}

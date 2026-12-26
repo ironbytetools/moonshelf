@@ -1,13 +1,14 @@
 import * as db from './db.js';
-import { STATUSES, ADD_AS, FILTERS, SORTS, today, toIsbn13, newBook, changeStatus, findDuplicate, select, yearSummary, makeBackup, mergeBackup, nextReads, cleanSeries, seriesId, seriesGroups, seriesRows, span } from './books.js';
+import { STATUSES, ADD_AS, FILTERS, SORTS, today, toIsbn13, newBook, changeStatus, findDuplicate, select, yearSummary, makeBackup, mergeBackup, nextReads, filterTest, shelfNames, shelfName, minutesRead, sayMinutes, yearRecap, cleanSeries, seriesId, seriesGroups, seriesRows, span } from './books.js';
 import { searchBooks, findByIsbn, findSeries, seriesBooks, relatedBooks, describe } from './lookup.js';
 import { spineColor, inkOn, coverFromBlob, coverFromUrl } from './covers.js';
 import { startCamera, readPhoto } from './scanner.js';
-import { KEEPSAKES, keepsake, moon, windowScene } from './art.js';
+import { KEEPSAKES, keepsake, moon, windowScene, ledge, seasonOf } from './art.js';
+import { drawRecap } from './recap.js';
 import { packShelf, spineWidth, spineTitle, hash } from './shelf.js';
 import { CHALLENGES, MONTHLY, monthly, progressOf, newlyEarned, cleanEarned, libraryNow } from './rewards.js';
 
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7';
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $('#view'), sheet = $('#sheet');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -15,7 +16,7 @@ const icon = (n, size = 'md', cls = '') => `<svg class="icon icon-${size} ${cls}
 const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 const STATUS_ICON = { want: 'bookmark-simple', reading: 'book-open', finished: 'check-circle', stopped: 'pause' };
-const DEFAULTS = { name: '', theme: 'auto', view: 'spines', sort: 'added', goal: 0, addAs: 'want', lastBackup: '', started: false, waiting: [], earned: {}, away: [] };
+const DEFAULTS = { name: '', theme: 'auto', view: 'spines', sort: 'added', goal: 0, addAs: 'want', lastBackup: '', started: false, waiting: [], earned: {}, away: [], shelves: [], session: null, seasons: 'north' };
 
 let books = [];
 let settings = { ...DEFAULTS };
@@ -64,9 +65,11 @@ function notify(kind, title, msg = '', action) {
   if (!action?.stay) setTimeout(() => el.remove(), action ? 9000 : 4500);
 }
 
+const season = () => seasonOf(new Date(), settings.seasons);
 function applyTheme() {
   const auto = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   document.documentElement.dataset.theme = settings.theme === 'auto' ? auto : settings.theme;
+  document.documentElement.dataset.season = season();
   $('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--color-bg-base').trim();
 }
 
@@ -92,10 +95,10 @@ function spine(b) {
     ${b.status === 'reading' ? icon('bookmark-simple-fill', 'md', 'mark') : ''}<b>${esc(title)}</b></button></li>`;
 }
 const keepButton = (k) => `<button class="keep" data-act="keepsake" data-id="${k.id}" style="--w:${k.w}px" aria-label="${esc(CHALLENGES.find((c) => c.id === k.id).name)}">${keepsake(k.id)}</button>`;
-function bookcase(list, { keeps = [], lights = false, minRows = 1 } = {}) {
+function bookcase(list, { keeps = [], lights = false, minRows = 1, top = false } = {}) {
   const width = Math.min(px('--w-page'), document.documentElement.clientWidth) - 2 * px('--space-4') - 2 * px('--w-side') - 2 * px('--space-2');
   const side = (ks) => (ks.length ? `<div class="keeps">${ks.map(keepButton).join('')}</div>` : '');
-  return `<div class="bookcase${lights ? ' lit' : ''}">${lights ? `<div class="garland" aria-hidden="true">${keepsake('lights').repeat(6)}</div>` : ''}${packShelf(list, width, keeps, minRows).map((row) => `<div class="plank">${side(row.start)}<ul>${row.books.map(spine).join('')}</ul>${side(row.end)}</div>`).join('')}</div>`;
+  return `<div class="bookcase${lights ? ' lit' : ''}">${top ? ledge(season()) : ''}${lights ? `<div class="garland" aria-hidden="true">${keepsake('lights').repeat(6)}</div>` : ''}${packShelf(list, width, keeps, minRows).map((row) => `<div class="plank">${side(row.start)}<ul>${row.books.map(spine).join('')}</ul>${side(row.end)}</div>`).join('')}</div>`;
 }
 const myKeepsakes = () => CHALLENGES.filter((c) => settings.earned[c.id] && !settings.away.includes(c.id));
 const coverTile = (b) => `<li><button class="coverbtn" data-act="open" data-id="${b.id}">${cover(b)}<span class="t">${esc(b.title)}</span><span class="clip muted">${esc(b.author)}</span>${badge(b)}</button></li>`;
@@ -126,7 +129,7 @@ const installHtml = () => `<div class="welcome">
   <p class="small muted">Books you add in Safari won’t appear in the Home Screen app.</p></div>`;
 
 const welcomeHtml = () => `<form class="welcome" data-form="welcome">
-  <div class="scenery">${windowScene()}</div>
+  <div class="scenery">${windowScene(season())}</div>
   <h1>Every book you own, in your pocket</h1>
   <p class="muted">Scan the barcodes on your shelves, keep track of what you’re reading, and never buy the same book twice.</p>
   <label class="field-group"><span class="field-label">Whose Moonshelf is this?</span>
@@ -138,13 +141,14 @@ function libraryHtml() {
   const reading = books.filter((b) => b.status === 'reading').sort((a, b) => b.updated - a.updated);
   const unfinished = stack.filter((s) => s.state === 'unknown' || s.state === 'offline').length;
   const stale = books.length >= 10 && (!settings.lastBackup || Date.now() - Date.parse(settings.lastBackup) > 30 * 864e5);
-  return `<header class="top"><div class="scenery">${windowScene()}</div><div class="row"><h1 class="grow">${esc(libraryName())}</h1>
+  return `<header class="top"><div class="scenery">${windowScene(season())}</div><div class="row"><h1 class="grow">${esc(libraryName())}</h1>
       <button class="btn btn-icon btn-ghost" data-act="settings" aria-label="Settings">${icon('gear', 'lg')}</button></div></header>
+    ${greeting()}${sessionPanel()}
     ${unfinished ? `<div class="banner info">${icon('barcode')}<div class="b-body"><div class="b-title">${plural(unfinished, 'scanned book')} to finish</div><div class="b-msg">${unfinished === 1 ? 'It was' : 'They were'} scanned but not found yet.</div></div><button class="btn" data-act="finish-stack">Finish</button></div>`
-    : stale ? `<div class="banner info">${icon('info')}<div class="b-body"><div class="b-title">Keep a copy of your library</div><div class="b-msg">It lives only on this phone. ${settings.lastBackup ? 'Your last backup is over a month old.' : 'There is no backup yet.'}</div></div><button class="btn" data-act="backup">Back up</button></div>` : ''}
-    ${reading.length ? `<section class="panel" aria-label="Reading now">${reading.slice(0, 3).map((b) => `<div class="now"><button class="open" data-act="open" data-id="${b.id}">${cover(b, 'w-row')}<span class="grow"><strong class="clip">${esc(b.title)}</strong>
-        <span class="small muted clip">${b.pages && !b.page ? `Just started, ${plural(b.pages, 'page')}` : b.pages ? `Page ${b.page} of ${b.pages}` : b.page ? `Page ${b.page}` : esc(b.author)}</span>${b.pages ? bar(progress(b), `Progress in ${b.title}`) : ''}</span></button>
-        <button class="btn" data-act="open" data-id="${b.id}" data-focus="page" aria-label="Update page for ${esc(b.title)}">Update</button></div>`).join('')}</section>` : ''}
+    : stale ? `<div class="banner info">${icon('info')}<div class="b-body"><div class="b-title">Back up your library</div><div class="b-msg">${settings.lastBackup ? 'It has been over a month.' : 'It lives only on this phone.'}</div></div><button class="btn" data-act="backup">Back up</button></div>` : ''}
+    ${reading.some((b) => b.id !== settings.session?.id) ? `<section class="panel" aria-label="Reading now">${reading.filter((b) => b.id !== settings.session?.id).slice(0, 3).map((b) => `<div class="now"><button class="open" data-act="open" data-id="${b.id}">${cover(b, 'w-row')}<span class="grow"><strong class="clip">${esc(b.title)}</strong>
+        <span class="small muted clip">${b.pages && !b.page ? `${plural(b.pages, 'page')} ahead` : b.pages ? `Page ${b.page} of ${b.pages}` : b.page ? `Page ${b.page}` : esc(b.author)}</span>${b.pages ? bar(progress(b), `Progress in ${b.title}`) : ''}</span></button>
+        ${settings.session ? '' : `<button class="btn btn-icon" data-act="session" data-id="${b.id}" aria-label="Start the reading timer for ${esc(b.title)}">${icon('timer')}</button>`}<button class="btn btn-icon" data-act="open" data-id="${b.id}" data-focus="page" aria-label="Update page for ${esc(b.title)}">${icon('pencil-simple')}</button></div>`).join('')}</section>` : ''}
     ${books.length ? `<div class="choices"><button class="btn grow" data-act="next">${icon('shuffle')}Pick my next read</button><div class="row">
       <button class="btn btn-icon" data-act="find" aria-label="Search" aria-expanded="${ui.finding}" aria-pressed="${ui.finding}">${icon('magnifying-glass')}</button>
       <span class="btn btn-icon pick">${icon('arrows-down-up')}<select data-set="sort" aria-label="Sort by">${Object.entries(SORTS).map(([k, s]) => `<option value="${k}" ${settings.sort === k ? 'selected' : ''}>${s.label}</option>`).join('')}</select></span>
@@ -153,33 +157,35 @@ function libraryHtml() {
     <div class="filters" role="group" aria-label="Show">${Object.entries(FILTERS).map(([k, f]) => {
       const n = books.filter(f.test).length;
       return n || k === 'all' ? `<button class="btn" data-act="filter" data-k="${k}" aria-pressed="${ui.filter === k}">${f.label} <span class="count">${n}</span></button>` : '';
-    }).join('')}</div>` : ''}
+    }).join('')}${shelfNames(books, settings.shelves).map((n) => `<button class="btn" data-act="filter" data-k="${esc(`shelf:${n}`)}" aria-pressed="${ui.filter === `shelf:${n}`}">${esc(n)} <span class="count">${books.filter(filterTest(`shelf:${n}`)).length}</span></button>`).join('')}<button class="btn" data-act="shelf">${icon('plus')}New shelf</button></div>
+    ${ui.filter.startsWith('shelf:') ? `<div class="row"><h2 class="grow clip">${esc(ui.filter.slice(6))}</h2><button class="btn" data-act="shelf" data-name="${esc(ui.filter.slice(6))}">${icon('pencil-simple')}Edit shelf</button></div>` : ''}` : ''}
     <section id="shelf" aria-label="Books"></section>`;
 }
 
 function renderShelf() {
   const list = select(books, { filter: ui.filter, sort: settings.sort, query: ui.query });
   let html;
-  if (!books.length) html = `<div class="panel empty">${icon('barcode', 'lg', 'icon-accent')}<h2>Your shelves are ready</h2><p class="muted">Grab a book and point your camera at the barcode on the back. Your first one comes with a little gift.</p><button class="btn btn-primary" data-act="add">Scan your first book</button></div>${bookcase([], { minRows: 2 })}`;
-  else if (!list.length) html = `<div class="panel empty">${keepsake('telescope')}<h2>${ui.query ? 'No matches in your library' : 'Nothing here yet'}</h2><p class="muted">${ui.query ? `Nothing you’ve saved matches “${esc(ui.query)}”.` : `No books are marked “${FILTERS[ui.filter].label}”.`}</p>${ui.query ? '<button class="btn" data-act="find-new">Look it up to add it</button>' : ''}</div>`;
+  if (!books.length) html = `<div class="panel empty">${icon('barcode', 'lg', 'icon-accent')}<h2>Your shelves are ready</h2><p class="muted">Grab a book and point your camera at the barcode on the back. Your first one comes with a little gift.</p><button class="btn btn-primary" data-act="add">Scan your first book</button></div>${bookcase([], { minRows: 2, top: true })}`;
+  else if (!list.length) html = `<div class="panel empty">${keepsake('telescope')}<h2>${ui.query ? 'No matches in your library' : 'Nothing here yet'}</h2><p class="muted">${ui.query ? `Nothing you’ve saved matches “${esc(ui.query)}”.` : ui.filter.startsWith('shelf:') ? 'Tap Edit shelf to choose the books that live here.' : `No books are marked “${FILTERS[ui.filter].label}”.`}</p>${ui.query ? '<button class="btn" data-act="find-new">Look it up to add it</button>' : ''}</div>`;
   else if (ui.query || ui.filter !== 'all') html = shelfOf(list);
   else {
     // Her keepsakes stand on the main shelf only, so searches and filters stay plain.
     const mine = myKeepsakes();
-    html = shelfOf(list, { minRows: 2, lights: mine.some((c) => c.id === 'lights'), keeps: mine.filter((c) => c.id !== 'lights').map((c) => ({ id: c.id, w: KEEPSAKES[c.id].w })) });
+    html = shelfOf(list, { minRows: 2, top: true, lights: mine.some((c) => c.id === 'lights'), keeps: mine.filter((c) => c.id !== 'lights').map((c) => ({ id: c.id, w: KEEPSAKES[c.id].w })) });
   }
   $('#shelf').innerHTML = html;
 }
 
 function yearHtml() {
-  const y = yearSummary(books, ui.year), thisYear = new Date().getFullYear();
+  const y = yearSummary(books, ui.year), thisYear = new Date().getFullYear(), minutes = minutesRead(books, `${ui.year}-`);
   const goal = ui.year === thisYear ? settings.goal : 0;
   const month = (m) => new Date(2000, m - 1, 1).toLocaleDateString(undefined, { month: 'long' });
   return `<header class="row"><button class="btn btn-icon" data-act="year" data-d="-1" aria-label="Previous year">${icon('caret-left')}</button><h1 class="grow" style="text-align:center">${ui.year}</h1>
       <button class="btn btn-icon" data-act="year" data-d="1" aria-label="Next year" ${ui.year >= thisYear ? 'disabled' : ''}>${icon('caret-right')}</button></header>
-    <div class="stats"><div class="card"><span class="num">${y.count}</span><span class="meta">${y.count === 1 ? 'book' : 'books'} finished</span></div>
+    <div class="stats${minutes ? ' even' : ''}"><div class="card"><span class="num">${y.count}</span><span class="meta">${y.count === 1 ? 'book' : 'books'} finished</span></div>
       <div class="card"><span class="num">${y.pages.toLocaleString()}</span><span class="meta">pages read</span></div>
-      <div class="card"><span class="num">${y.rating ? y.rating.toFixed(1) : '–'}</span><span class="meta">average stars</span></div></div>
+      <div class="card"><span class="num">${y.rating ? y.rating.toFixed(1) : '–'}</span><span class="meta">average stars</span></div>${minutes ? `<div class="card"><span class="num">${sayMinutes(minutes)}</span><span class="meta">reading time</span></div>` : ''}</div>
+    ${y.count ? `<button class="btn btn-primary wide" data-act="recap">${icon('image')}See my year in books</button>` : ''}
     ${ui.year === thisYear ? `<section class="panel stack">${goal ? `<div><div class="progress-meta"><span>${y.count >= goal ? 'Goal reached' : `${plural(goal - y.count, 'book')} to go`}</span><span>${y.count} of ${goal}</span></div>${bar(Math.min(100, Math.round((y.count / goal) * 100)), 'Reading goal')}</div>` : ''}
       <label class="row"><span class="grow">Reading goal for ${thisYear}</span><input class="input input-mono" style="width:calc(var(--control-h) * 2)" type="number" inputmode="numeric" min="0" max="999" data-set="goal" value="${settings.goal || ''}" placeholder="None"></label></section>` : ''}
     ${y.months.length ? y.months.map((m) => `<section class="stack"><h2>${month(m.month)} <span class="count">${m.books.length}</span></h2>${shelfOf(m.books)}</section>`).join('')
@@ -204,15 +210,20 @@ const steps = {
   next: () => showNext(),
   series: ({ id }) => showSeries(id),
   found: ({ hit }) => showFound(hit),
+  quote: ({ q }) => showQuote(q),
+  quotes: () => showQuotes(),
+  shelf: ({ draft }) => showShelf(draft),
+  session: ({ id }) => showSession(id),
 };
 function visit(step) {
   const seen = trail.findIndex((t) => t.to === step.to && t.id === step.id);
-  if (seen < 0) trail.push(step); else trail.length = seen + 1;
+  trail.length = seen < 0 ? trail.length : seen;
+  trail.push(step);
   steps[step.to](step);
 }
 const isOpen = (to, id) => sheet.open && trail.at(-1)?.to === to && trail.at(-1).id === id;
 const backTo = () => (trail.length > 1 ? 'back' : undefined);
-sheet.addEventListener('close', () => { onSheetClose?.(); onSheetClose = null; current = null; trail = []; sheet.innerHTML = ''; render(); handOver(); });
+sheet.addEventListener('close', () => { onSheetClose?.(); onSheetClose = null; current = null; trail = []; letSleep(); sheet.innerHTML = ''; render(); handOver(); });
 
 // --- one book
 let current = null;
@@ -252,9 +263,13 @@ function bookHtml(b) {
       <p class="small muted">${[b.year, b.pages && plural(b.pages, 'page')].filter(Boolean).join(', ')}</p></div></div>
     <div id="series-line" ${b.series ? '' : 'hidden'}>${seriesLine(b)}</div>
     <div class="four" role="group" aria-label="Status">${Object.entries(STATUSES).map(([k, label]) => `<button class="btn" data-act="status" data-k="${k}" aria-pressed="${b.status === k}">${icon(STATUS_ICON[k])}${label}</button>`).join('')}</div>
-    ${b.status === 'reading' ? `<div class="stack"><div class="two">${field('I’m on page', 'page', num)}${field('Pages in the book', 'pages', num)}</div>${b.pages ? `<div id="prog">${bar(progress(b), 'Progress')}</div>` : ''}</div>` : ''}
+    ${b.status === 'reading' ? `<div class="stack"><div class="two">${field('I’m on page', 'page', num)}${field('Pages in the book', 'pages', num)}</div>${b.pages ? `<div id="prog">${bar(progress(b), 'Progress')}</div>` : ''}
+      <button class="btn wide" data-act="session" data-id="${b.id}">${icon('timer')}${settings.session?.id === b.id ? 'Back to the reading timer' : 'Start the reading timer'}</button>${minutesRead([b]) ? `<p class="small muted centre">${sayMinutes(minutesRead([b]))} with this book so far</p>` : ''}</div>` : ''}
     <div class="field-group"><span class="field-label" id="rate">My rating</span><div class="stars" role="group" aria-labelledby="rate">${[1, 2, 3, 4, 5].map((n) => `<button class="btn btn-ghost ${n <= b.rating ? 'on' : ''}" data-act="rate" data-n="${n}" aria-pressed="${n === b.rating}" aria-label="${plural(n, 'star')}">${icon(n <= b.rating ? 'star-fill' : 'star', 'lg')}</button>`).join('')}</div></div>
     <label class="field-group"><span class="field-label">Notes</span><textarea class="textarea" data-f="notes" rows="4" placeholder="What stayed with you?">${esc(b.notes)}</textarea></label>
+    <section class="stack"><h3>Favorite quotes</h3>${(b.quotes || []).map((q) => `<button class="quote" data-act="quote" data-id="${q.id}">${quoteText(q)}${q.page ? `<span class="small muted">Page ${q.page}</span>` : ''}</button>`).join('')}
+      <button class="btn wide" data-act="quote">${icon('quotes')}Add a quote</button></section>
+    <section class="stack"><h3>My shelves</h3><div class="wrap">${shelfNames(books, settings.shelves).map((n) => `<button class="btn" data-act="on-shelf" data-name="${esc(n)}" aria-pressed="${Boolean(b.shelves?.includes(n))}">${b.shelves?.includes(n) ? icon('check') : ''}<span class="clip">${esc(n)}</span></button>`).join('')}<button class="btn" data-act="shelf" data-with="${b.id}">${icon('plus')}New shelf</button></div></section>
     <div class="two">${field('Started', 'startedOn', 'type="date"')}${field('Finished', 'finishedOn', 'type="date"')}</div>
     <div class="panel stack"><label class="switch-row"><span>I own this book</span><button class="switch" role="switch" data-act="owned" aria-checked="${b.owned}" aria-label="I own this book"></button></label>
       ${b.owned ? `${field('Lent to', 'lentTo', 'maxlength="60" placeholder="Nobody" autocapitalize="words"')}${b.lentTo ? `<div class="row"><span class="grow small muted">${b.lentOn ? `Since ${esc(new Date(`${b.lentOn}T12:00`).toLocaleDateString(undefined, { dateStyle: 'medium' }))}` : ''}</span><button class="btn" data-act="returned">${icon('check')}It’s back</button></div>` : ''}` : ''}</div>
@@ -598,6 +613,135 @@ function showNext() {
       ${ready.length > 1 ? `<button class="btn wide" data-act="next">${icon('shuffle')}Pick another</button>` : '<p class="small muted centre">This is the only one waiting right now.</p>'}</div>`);
 }
 
+// --- favorite quotes
+const quoteText = (q) => `<span class="words">“${esc(q.text)}”</span>`;
+const allQuotes = () => books.flatMap((b) => (b.quotes || []).map((q) => ({ ...q, book: b })));
+// One quote greets her each time the app opens.
+let greetingId = null;
+function greeting() {
+  const all = allQuotes();
+  if (!all.length) return '';
+  const q = all.find((x) => x.id === greetingId) || all[Math.floor(Math.random() * all.length)];
+  greetingId = q.id;
+  return `<button class="quote greet" data-act="quotes">${quoteText(q)}<span class="small muted clip">${esc(q.book.title)}</span></button>`;
+}
+function showQuotes() {
+  flush();
+  current = null;
+  openSheet('Favorite quotes', allQuotes().map((q) => `<button class="quote" data-act="open" data-id="${q.book.id}">${quoteText(q)}<span class="small muted">${esc(q.book.title)}${q.page ? `, page ${q.page}` : ''}</span></button>`).join(''), { back: backTo() });
+}
+function showQuote(q) {
+  openSheet(q ? 'Edit quote' : 'Add a quote', `<form class="stack" data-form="quote" data-id="${q?.id || ''}"><label class="field-group"><span class="field-label">The words you love</span><textarea class="textarea" name="text" rows="6" required maxlength="2000">${esc(q?.text || '')}</textarea>
+      <span class="field-help">To skip the typing, touch and hold in the box and look for Scan Text.</span></label>
+    <label class="field-group"><span class="field-label">Page</span><input class="input" name="page" type="number" inputmode="numeric" min="0" max="20000" value="${q?.page || ''}"></label>
+    <button class="btn btn-primary wide">Save quote</button>${q ? `<button type="button" class="btn btn-danger wide" data-act="drop-quote" data-id="${q.id}">${icon('trash')}Remove quote</button>` : ''}</form>`, { back: 'back', done: 'Cancel' });
+}
+
+// --- her own shelves
+function showShelf(draft) {
+  flush();
+  const list = [...books].sort(SORTS.title.cmp);
+  openSheet(draft.old ? 'Edit shelf' : 'New shelf', `<form class="stack" data-form="shelf"><label class="field-group"><span class="field-label">Name</span><input class="input" name="name" required maxlength="40" value="${esc(draft.name)}" placeholder="Comfort rereads" autocapitalize="sentences"></label>
+      <p class="field-error" id="form-error" role="alert" hidden></p><button class="btn btn-primary wide">Save shelf</button>${draft.old ? `<button type="button" class="btn btn-danger wide" data-act="drop-shelf">${icon('trash')}Remove shelf</button>` : ''}</form>
+    <section class="stack"><h3>Books on this shelf <span class="count" id="picked">${draft.picked.size}</span></h3><ul class="results">${list.map((b) => `<li><button class="open pickrow" data-act="pick-book" data-id="${b.id}" aria-pressed="${draft.picked.has(b.id)}">${icon('check')}<span class="grow"><strong class="title">${esc(b.title)}</strong><span class="small muted clip">${esc(b.author)}</span></span></button></li>`).join('')}</ul></section>`, { back: backTo(), done: 'Cancel' });
+}
+async function saveShelf(draft, name) {
+  const changed = [];
+  books = books.map((b) => {
+    const had = b.shelves || [], rest = had.filter((n) => n !== draft.old && n !== name);
+    const next = name && draft.picked.has(b.id) ? [...rest, name] : rest;
+    if (next.length === had.length && next.every((n) => had.includes(n))) return b;
+    changed.push({ ...b, shelves: next, updated: Date.now() });
+    return changed.at(-1);
+  });
+  await guard(db.putBooks(changed));
+  const names = shelfNames(books, settings.shelves).filter((n) => n !== name);
+  const at = names.indexOf(draft.old);
+  if (at >= 0) names.splice(at, 1, ...(name ? [name] : [])); else if (name) names.push(name);
+  await saveSettings({ shelves: names });
+}
+
+// --- the reading timer: the moon grows from new to full. Only times are stored, so locking the phone doesn't stop it.
+const spent = (s) => s.banked + (s.since ? Date.now() - s.since : 0);
+const clock = (ms) => { const t = Math.floor(ms / 1000), h = Math.floor(t / 3600), p = (n) => String(n).padStart(2, '0'); return h ? `${h}:${p(Math.floor(t / 60) % 60)}:${p(t % 60)}` : `${Math.floor(t / 60)}:${p(t % 60)}`; };
+const moonAt = (s) => Math.min(0.5, 0.04 + (spent(s) / (s.goal * 6e4)) * 0.46);
+function sessionPanel() {
+  const s = settings.session, b = s && books.find((x) => x.id === s.id);
+  if (!b) return '';
+  return `<section class="panel now" aria-label="Reading timer"><button class="open" data-act="session" data-id="${b.id}"><span class="art-moon small-moon" data-moon>${moon(moonAt(s))}</span><span class="grow"><strong class="clip">${esc(b.title)}</strong><span class="small muted">${s.since ? 'Reading for' : 'Paused at'} <span data-clock>${clock(spent(s))}</span></span></span></button><button class="btn" data-act="session" data-id="${b.id}">Open</button></section>`;
+}
+let length = 30, ticks = 0;
+function showSession(id) {
+  flush();
+  current = null;
+  const s = settings.session, b = books.find((x) => x.id === (s?.id || id));
+  const top = `<div class="gift session"><div class="glow" data-moon>${moon(s ? moonAt(s) : 0.04)}</div>`;
+  openSheet('Reading time', s ? `${top}<p class="clock" data-clock>${clock(spent(s))}</p><h2>${esc(b.title)}</h2><p class="muted" id="full">${fullness(s)}</p></div>
+    <div class="stack"><button class="btn wide" data-act="session-pause">${icon(s.since ? 'pause' : 'play')}${s.since ? 'Pause' : 'Keep reading'}</button><button class="btn btn-primary wide" data-act="session-done">${icon('check')}Finish</button></div>`
+    : `${top}<h2>${esc(b.title)}</h2><p class="muted">Settle in. The moon will be full when your time is up.</p></div>
+    <div class="stack"><div class="btn-group fill" role="group" aria-label="How long">${[15, 30, 45, 60].map((m) => `<button class="btn" data-act="session-length" data-m="${m}" aria-pressed="${length === m}">${m} min</button>`).join('')}</div>
+      <button class="btn btn-primary wide" data-act="session-start" data-id="${b.id}">${icon('book-open')}Start reading</button></div>`, { back: backTo() });
+  if (s?.since) stayAwake();
+}
+const fullness = (s) => (spent(s) >= s.goal * 6e4 ? 'Your moon is full. Stay as long as you like.' : s.since ? `Full in about ${Math.ceil(s.goal - spent(s) / 6e4)} min` : 'Paused');
+setInterval(() => {
+  const s = settings.session;
+  if (!s?.since || document.hidden) return;
+  document.querySelectorAll('[data-clock]').forEach((el) => { el.textContent = clock(spent(s)); });
+  if (ticks++ % 5) return;
+  document.querySelectorAll('[data-moon]').forEach((el) => { el.innerHTML = moon(moonAt(s)); });
+  if ($('#full')) $('#full').textContent = fullness(s);
+}, 1000);
+// Keeps the screen on while the timer is showing, where the phone allows it.
+let awake = null;
+async function stayAwake() {
+  if (awake && !awake.released) return;
+  awake = await navigator.wakeLock?.request('screen').catch(() => null) || null;
+}
+const letSleep = () => { awake?.release().catch(() => {}); awake = null; };
+function finishSession() {
+  const s = settings.session, b = books.find((x) => x.id === s.id);
+  letSleep();
+  openSheet('Reading time', `<form class="stack" data-form="session"><div class="gift"><div class="glow">${moon(moonAt(s))}</div><h2>${esc(b.title)}</h2></div>
+    <div class="two"><label class="field-group"><span class="field-label">Minutes read</span><input class="input" name="min" type="number" inputmode="numeric" min="0" max="1440" value="${Math.round(spent(s) / 6e4)}"></label>
+      <label class="field-group"><span class="field-label">I’m on page</span><input class="input" name="page" type="number" inputmode="numeric" min="0" max="20000" value="${b.page || ''}"></label></div>
+    <button class="btn btn-primary wide">Save reading time</button><button type="button" class="btn btn-danger wide" data-act="session-drop">Discard this time</button></form>`, { back: 'session-back', done: 'Close' });
+}
+
+// --- the year in books
+async function showRecap() {
+  const year = ui.year, recap = yearRecap(books, year), name = settings.name.trim();
+  openSheet(`My ${year} in books`, `<div id="card"><p class="row muted" role="status">${icon('arrows-clockwise', 'md', 'spin')}Drawing your year…</p></div>`);
+  let url;
+  onSheetClose = () => URL.revokeObjectURL(url);
+  try {
+    const blob = await drawRecap(recap, { year, title: name ? `${name}${/s$/i.test(name) ? '’' : '’s'}` : 'My' });
+    const box = $('#card');
+    if (!box) return;
+    url = URL.createObjectURL(blob);
+    recapFile = new File([blob], `moonshelf-${year}.png`, { type: 'image/png' });
+    box.className = 'stack';
+    box.innerHTML = `<img class="recap" src="${url}" alt="${esc(`${year} in books: ${plural(recap.count, 'book')} finished, ${plural(recap.pages, 'page')} read.`)}"><button class="btn btn-primary wide" data-act="share-recap">${icon('export')}Share or save picture</button>`;
+  } catch (e) {
+    console.error(e);
+    if ($('#card')) $('#card').innerHTML = '<p>The picture couldn’t be drawn. Close this and try again.</p>';
+  }
+}
+let recapFile = null;
+// Hands a file to the phone's share sheet, or downloads it where there isn't one. False when she backs out.
+async function handOut(file) {
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return true; } catch (e) {
+      if (e.name !== 'AbortError') throw e;
+      return false;
+    }
+  }
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return true;
+}
+
 // --- rewards
 const wholeSeries = () => seriesGroups(books).filter((g) => volumes.get(g.key)?.list.length > 1 && rowsOf(g).every(isOwned)).length;
 const now = () => libraryNow(books, settings, wholeSeries());
@@ -736,25 +880,20 @@ function openSettings() {
   const themes = { auto: 'Match my phone', light: 'Light', dark: 'Dark', hc: 'High contrast' };
   openSheet('Settings', `<label class="field-group"><span class="field-label">Whose Moonshelf is this?</span><input class="input" data-set="name" maxlength="40" value="${esc(settings.name)}" autocapitalize="words"></label>
     <label class="field-group"><span class="field-label">Appearance</span><span class="adorn"><select class="select" data-set="theme">${Object.entries(themes).map(([k, l]) => `<option value="${k}" ${settings.theme === k ? 'selected' : ''}>${l}</option>`).join('')}</select>${icon('caret-down', 'sm', 'r')}</span></label>
+    <label class="field-group"><span class="field-label">Seasonal touches</span><span class="adorn"><select class="select" data-set="seasons">${Object.entries({ north: 'Follow the seasons', south: 'Follow the southern seasons', off: 'Off' }).map(([k, l]) => `<option value="${k}" ${settings.seasons === k ? 'selected' : ''}>${l}</option>`).join('')}</select>${icon('caret-down', 'sm', 'r')}</span></label>
     <div class="panel stack"><h3>Backup</h3><p class="small muted">Your ${plural(books.length, 'book')} ${books.length === 1 ? 'lives' : 'live'} only on this phone. Save a backup to iCloud Drive now and then. ${settings.lastBackup ? `Last backup: ${esc(new Date(`${settings.lastBackup}T12:00`).toLocaleDateString(undefined, { dateStyle: 'medium' }))}.` : 'No backup yet.'}</p>
       <button class="btn btn-primary wide" data-act="backup">${icon('download-simple')}Save a backup</button>
       <button class="btn wide" data-act="restore">${icon('upload-simple')}Restore from a backup</button></div>
-    <div class="panel stack small muted"><h3>About</h3><p>Moonshelf ${APP_VERSION}, built on Gridiron 1.0.1.</p><p>Book details and covers come from Open Library. It is sent the titles and book numbers it needs to look up; your notes, ratings and reading history never leave this phone.</p>
+    <div class="panel stack small muted"><h3>About</h3><p>Moonshelf ${APP_VERSION}, built on Gridiron 1.0.1.</p><p>Book details and covers come from Open Library. It is sent the titles and book numbers it needs to look up; your notes, quotes, ratings and reading history never leave this phone.</p>
       <p>Typeface: IBM Plex, SIL Open Font License 1.1. Icons: Phosphor, MIT License. Barcode reader: zxing-wasm, MIT License, and zxing-cpp, Apache License 2.0.</p></div>`);
 }
 
 async function backup() {
   flush();
-  const file = new File([JSON.stringify(makeBackup(books, { name: settings.name, goal: settings.goal, earned: settings.earned, away: settings.away }))], `moonshelf-${today()}.json`, { type: 'application/json' });
-  if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); } catch (e) {
-      if (e.name !== 'AbortError') notify('danger', 'The backup was not saved', 'Try again from Settings.');
-      return;
-    }
-  } else {
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  const file = new File([JSON.stringify(makeBackup(books, { name: settings.name, goal: settings.goal, earned: settings.earned, away: settings.away, shelves: settings.shelves }))], `moonshelf-${today()}.json`, { type: 'application/json' });
+  try { if (!await handOut(file)) return; } catch {
+    notify('danger', 'The backup was not saved', 'Try again from Settings.');
+    return;
   }
   await saveSettings({ lastBackup: today() });
   notify('success', 'Backup made', plural(books.length, 'book'));
@@ -774,7 +913,7 @@ function restore() {
     }
     await guard(db.putBooks(changed));
     books = await db.allBooks();
-    await saveSettings({ started: true, name: settings.name || String(data.settings?.name ?? '').slice(0, 40), goal: settings.goal || Math.min(999, Math.max(0, Math.round(Number(data.settings?.goal) || 0))), earned: { ...cleanEarned(data.settings?.earned), ...settings.earned }, away: [...new Set([...settings.away, ...(Array.isArray(data.settings?.away) ? data.settings.away : [])])].filter((id) => KEEPSAKES[id]) });
+    await saveSettings({ started: true, name: settings.name || String(data.settings?.name ?? '').slice(0, 40), goal: settings.goal || Math.min(999, Math.max(0, Math.round(Number(data.settings?.goal) || 0))), earned: { ...cleanEarned(data.settings?.earned), ...settings.earned }, away: [...new Set([...settings.away, ...(Array.isArray(data.settings?.away) ? data.settings.away : [])])].filter((id) => KEEPSAKES[id]), shelves: [...new Set([...settings.shelves, ...(Array.isArray(data.settings?.shelves) ? data.settings.shelves : []).map(shelfName).filter(Boolean)])] });
     if (sheet.open) sheet.close(); else render();
     tendSeries();
     notify('success', 'Backup restored', changed.length ? `${plural(changed.length, 'book')} added or updated.` : 'Everything in it was already here.');
@@ -827,6 +966,50 @@ const actions = {
     await saveSettings({ away });
     showKeepsake(d.id);
   },
+  quotes: () => visit({ to: 'quotes' }),
+  quote: (d) => { flush(); visit({ to: 'quote', id: d.id || 'new', book: current.id, q: current.quotes?.find((x) => x.id === d.id) }); },
+  'drop-quote': async (d) => { current.quotes = current.quotes.filter((q) => q.id !== d.id); await saveBook(current); actions.back(); },
+  shelf: (d) => {
+    const picked = new Set(d.name ? books.filter(filterTest(`shelf:${d.name}`)).map((b) => b.id) : d.with ? [d.with] : []);
+    visit({ to: 'shelf', draft: { old: d.name || '', name: d.name || '', picked } });
+  },
+  'pick-book': (d, btn) => {
+    const { picked } = trail.at(-1).draft, on = !picked.has(d.id);
+    if (on) picked.add(d.id); else picked.delete(d.id);
+    btn.setAttribute('aria-pressed', on);
+    $('#picked').textContent = picked.size;
+  },
+  'drop-shelf': async () => { const { draft } = trail.at(-1); await saveShelf(draft, ''); ui.filter = 'all'; sheet.close(); notify('info', 'Shelf removed', 'Its books are still in your library.'); },
+  'on-shelf': async (d) => {
+    const had = current.shelves || [];
+    current.shelves = had.includes(d.name) ? had.filter((n) => n !== d.name) : [...had, d.name];
+    refreshBook();
+    if (!settings.shelves.includes(d.name)) await saveSettings({ shelves: shelfNames(books, settings.shelves) });
+    await saveBook(current);
+  },
+  session: (d) => visit({ to: 'session', id: d.id }),
+  'session-length': (d) => { length = +d.m; sheet.querySelectorAll('[data-act=session-length]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.m === length)); },
+  'session-start': async (d) => {
+    const b = books.find((x) => x.id === d.id);
+    if (b.status !== 'reading') await saveBook(changeStatus(b, 'reading'));
+    await saveSettings({ session: { id: d.id, goal: length, banked: 0, since: Date.now() } });
+    showSession(d.id);
+  },
+  'session-pause': async () => {
+    const s = settings.session;
+    await saveSettings({ session: { ...s, banked: spent(s), since: s.since ? null : Date.now() } });
+    if (s.since) letSleep();
+    showSession(s.id);
+  },
+  'session-done': async () => {
+    const s = settings.session;
+    await saveSettings({ session: { ...s, banked: spent(s), since: null } });
+    finishSession();
+  },
+  'session-back': () => showSession(settings.session.id),
+  'session-drop': async () => { await saveSettings({ session: null }); sheet.close(); },
+  recap: showRecap,
+  'share-recap': () => handOut(recapFile).catch(() => notify('danger', 'The picture was not shared', 'Try again.')),
   next: pickNext,
   'start-reading': async (d) => {
     const b = changeStatus(books.find((x) => x.id === d.id), 'reading');
@@ -864,6 +1047,7 @@ const actions = {
   'back-to-add': () => visit({ to: 'add' }),
   delete: async () => {
     const gone = current;
+    if (settings.session?.id === gone.id) await saveSettings({ session: null });
     clearTimeout(saveTimer); saveTimer = 0; current = null;
     await dropBook(gone.id);
     sheet.close();
@@ -895,7 +1079,7 @@ document.addEventListener('change', async (e) => {
   if (t.dataset.set) {
     const k = t.dataset.set;
     await saveSettings({ [k]: k === 'goal' ? Math.min(999, Math.max(0, Math.round(+t.value) || 0)) : t.value });
-    if (k === 'theme') applyTheme();
+    if (k === 'theme' || k === 'seasons') applyTheme();
     if (k === 'sort') renderShelf();
     if (k === 'goal') { render(); handOver(); }
   }
@@ -925,6 +1109,36 @@ document.addEventListener('submit', async (e) => {
     await saveSettings({ name: data.name.trim(), started: true });
     navigator.storage?.persist?.();
     render();
+  }
+  if (form.dataset.form === 'quote') {
+    const text = data.text.trim();
+    if (!text) return;
+    const q = { id: form.dataset.id || crypto.randomUUID(), text, page: Math.max(0, Math.round(+data.page) || 0) }, had = current.quotes || [];
+    current.quotes = had.some((x) => x.id === q.id) ? had.map((x) => (x.id === q.id ? q : x)) : [...had, q];
+    greetingId = q.id;
+    await saveBook(current);
+    actions.back();
+  }
+  if (form.dataset.form === 'shelf') {
+    const { draft } = trail.at(-1), name = shelfName(data.name);
+    if (!name) return;
+    if (name !== draft.old && shelfNames(books, settings.shelves).some((n) => n.toLowerCase() === name.toLowerCase() && n !== draft.old)) {
+      const p = $('#form-error'); p.innerHTML = `${icon('x-circle', 'sm')}You already have a shelf with that name.`; p.hidden = false;
+      return;
+    }
+    await saveShelf(draft, name);
+    if (trail.length > 1) { actions.back(); return; }
+    ui.filter = `shelf:${name}`;
+    ui.tab = 'library';
+    sheet.close();
+  }
+  if (form.dataset.form === 'session') {
+    const s = settings.session, b = books.find((x) => x.id === s.id), min = Math.min(1440, Math.max(0, Math.round(+data.min) || 0));
+    const page = Math.min(20000, Math.max(0, Math.round(+data.page) || 0));
+    await saveBook({ ...b, page, sessions: min ? [...(b.sessions || []), { on: today(), min }] : b.sessions || [] });
+    await saveSettings({ session: null });
+    sheet.close();
+    notify('success', min ? `${sayMinutes(min)} well spent` : 'Page saved', b.title);
   }
   if (form.dataset.form === 'search') { document.activeElement?.blur(); runSearch(data.q); }
   if (form.dataset.form === 'manual' || form.dataset.form === 'edit') {
@@ -960,7 +1174,10 @@ document.addEventListener('submit', async (e) => {
   }
 });
 
-document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) flush();
+  else if (isOpen('session', settings.session?.id) && settings.session.since) stayAwake();
+});
 matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { applyTheme(); if (!sheet.open) render(); });
 
 // ---------------------------------------------------------------- start

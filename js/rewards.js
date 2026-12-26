@@ -1,6 +1,6 @@
 // Challenges and what they earn. Progress always comes from the library itself, so nothing needs
 // counting twice; once something is earned its date is kept and it is never taken away.
-import { today } from './books.js';
+import { today, minutesRead } from './books.js';
 
 const finished = ({ books }) => books.filter((b) => b.status === 'finished');
 const owned = ({ books }) => books.filter((b) => b.owned);
@@ -26,6 +26,8 @@ export const CHALLENGES = [
   { id: 'lamp', name: 'Reading lamp', task: 'Finish 12 books', did: 'finished 12 books', goal: 12, count: (l) => finished(l).length },
   { id: 'lights', name: 'Fairy lights', task: 'Earn 3 monthly moons', did: 'earned 3 monthly moons', goal: 3, count: ({ earned }) => Object.keys(earned).filter((k) => /^\d{4}-\d\d$/.test(k)).length },
   { id: 'trophy', name: 'Trophy', task: 'Reach your reading goal for the year', did: 'reached your reading goal', goal: 1, needsGoal: true, count: (l) => (l.goal > 0 && finished(l).filter((b) => b.finishedOn.startsWith(l.day.slice(0, 4))).length >= l.goal ? 1 : 0) },
+  { id: 'frame', name: 'Framed words', task: 'Save 5 favorite quotes', did: 'saved 5 favorite quotes', goal: 5, count: ({ books }) => books.reduce((n, b) => n + (b.quotes?.length || 0), 0) },
+  { id: 'clock', name: 'Mantel clock', task: 'Spend 5 hours with the reading timer', did: 'spent 5 hours with the reading timer', goal: 5, count: ({ books }) => Math.floor(minutesRead(books) / 60) },
   { id: 'telescope', name: 'Telescope', task: 'Finish 25 books', did: 'finished 25 books', goal: 25, count: (l) => finished(l).length },
 ];
 

@@ -51,7 +51,7 @@ export function newBook(found, addAs = 'want') {
     cover: '', color: '', status: as.status, owned: as.owned,
     page: 0, rating: 0, notes: '', lentTo: '', lentOn: '',
     startedOn: as.status === 'reading' ? today() : '', finishedOn: '',
-    series: cleanSeries(found.series),
+    series: cleanSeries(found.series), quotes: [], shelves: [], sessions: [],
     added: now, updated: now,
   };
 }
@@ -82,10 +82,15 @@ export const SORTS = {
   rating: { label: 'Favourites first', cmp: (a, b) => b.rating - a.rating || b.added - a.added },
 };
 
+// A filter is one of the built-in ones, or "shelf:" and the name of a shelf she made.
+export const filterTest = (filter) => (filter.startsWith('shelf:') ? (b) => Boolean(b.shelves?.includes(filter.slice(6))) : FILTERS[filter].test);
+// Shelves can be empty, so their names are kept in the settings; books restored from a backup may bring more.
+export const shelfNames = (books, kept) => [...new Set([...kept, ...books.flatMap((b) => b.shelves || [])])];
+
 export function select(books, { filter, sort, query }) {
   const words = plain(query).split(' ').filter(Boolean);
   // A search looks through everything, so a wishlist book is never "missing".
-  const test = words.length ? (b) => { const hay = plain(`${b.title} ${b.author} ${b.notes} ${b.lentTo} ${b.isbn} ${b.series?.name || ''}`); return words.every((w) => hay.includes(w)); } : FILTERS[filter].test;
+  const test = words.length ? (b) => { const hay = plain(`${b.title} ${b.author} ${b.notes} ${b.lentTo} ${b.isbn} ${b.series?.name || ''} ${(b.quotes || []).map((q) => q.text).join(' ')}`); return words.every((w) => hay.includes(w)); } : filterTest(filter);
   return books.filter(test).sort(SORTS[sort].cmp);
 }
 
@@ -169,12 +174,34 @@ export function seriesRows(group, volumes, books) {
   return rows.sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)));
 }
 
+// --- Reading time and the year -------------------------------------------
+export const minutesRead = (books, when = '') => books.reduce((t, b) => t + (b.sessions || []).reduce((n, s) => n + (s.on.startsWith(when) ? s.min : 0), 0), 0);
+export const sayMinutes = (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ''}`);
+
+export function yearRecap(books, year) {
+  const y = yearSummary(books, year), done = y.months.flatMap((m) => m.books);
+  const authors = new Map();
+  for (const b of done) if (b.author) { const a = b.author.split(',')[0]; authors.set(a, (authors.get(a) || 0) + 1); }
+  const top = [...authors].sort((a, b) => b[1] - a[1])[0];
+  const busiest = [...y.months].sort((a, b) => b.books.length - a.books.length)[0];
+  return {
+    ...y, books: done, minutes: minutesRead(books, `${year}-`),
+    favourite: [...done].sort((a, b) => b.rating - a.rating)[0] || null,
+    author: top?.[1] > 1 ? { name: top[0], count: top[1] } : null,
+    busiest: busiest?.books.length > 1 ? { month: busiest.month, count: busiest.books.length } : null,
+    longest: [...done].sort((a, b) => (b.pages || 0) - (a.pages || 0))[0] || null,
+  };
+}
+
 // --- Backup files ---------------------------------------------------------
 export const makeBackup = (books, settings) => ({ app: 'moonshelf', version: 1, savedOn: today(), settings, books });
 
 const text = (v, max = 500) => (typeof v === 'string' ? v.slice(0, max) : '');
 const whole = (v) => (Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
 const date = (v) => (/^\d{4}-\d\d-\d\d$/.test(v) ? v : '');
+
+const list = (v) => (Array.isArray(v) ? v.slice(0, 5000) : []);
+export const shelfName = (v) => text(v, 40).replace(/\s+/g, ' ').trim();
 
 export function cleanBook(b) {
   if (!b || typeof b !== 'object' || !text(b.title).trim()) return null;
@@ -188,6 +215,9 @@ export function cleanBook(b) {
     page: whole(b.page), rating: Math.min(5, whole(b.rating)), notes: text(b.notes, 20000),
     lentTo: text(b.lentTo), lentOn: date(b.lentOn), startedOn: date(b.startedOn), finishedOn: date(b.finishedOn),
     series: cleanSeries(b.series),
+    quotes: list(b.quotes).filter(Boolean).map((q) => ({ id: typeof q.id === 'string' && /^[\w-]{8,64}$/.test(q.id) ? q.id : crypto.randomUUID(), text: text(q.text, 2000).trim(), page: whole(q.page) })).filter((q) => q.text),
+    shelves: [...new Set(list(b.shelves).map(shelfName).filter(Boolean))],
+    sessions: list(b.sessions).map((s) => ({ on: date(s?.on), min: Math.min(1440, whole(s?.min)) })).filter((s) => s.on && s.min),
     added: whole(b.added) || Date.now(), updated: whole(b.updated) || Date.now(),
   };
 }

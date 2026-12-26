@@ -1,7 +1,7 @@
 // Keeps the whole app on the phone so it opens with no signal. Bump VERSION on every release.
-const VERSION = 'v1.6';
+const VERSION = 'v1.7';
 const CACHE = `moonshelf-${VERSION}`;
-const FILES = ['./', 'app.css', 'art.css', 'manifest.webmanifest', 'js/app.js', 'js/db.js', 'js/books.js', 'js/lookup.js', 'js/covers.js', 'js/scanner.js', 'js/art.js', 'js/shelf.js', 'js/rewards.js',
+const FILES = ['./', 'app.css', 'art.css', 'manifest.webmanifest', 'js/app.js', 'js/db.js', 'js/books.js', 'js/lookup.js', 'js/covers.js', 'js/scanner.js', 'js/art.js', 'js/shelf.js', 'js/rewards.js', 'js/recap.js',
   'vendor/zxing-reader.js', 'vendor/zxing_reader.wasm', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
   'fonts/ibm-plex-sans-400.woff2', 'fonts/ibm-plex-sans-600.woff2', 'fonts/ibm-plex-sans-400-ext.woff2', 'fonts/ibm-plex-sans-600-ext.woff2', 'fonts/ibm-plex-mono-400.woff2',
   'gridiron/tokens.css', 'gridiron/components.css', 'gridiron/icons.svg', 'gridiron/panels.js', 'gridiron-phone.css'];
